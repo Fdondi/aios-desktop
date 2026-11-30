@@ -7,13 +7,38 @@ from sqlalchemy.orm import Session
 
 from aios_backend.apps.projects.models import ProjectPackage
 from db import lookups, outbox
-from db.models import Conversation, EvidenceOutbox, Message, Project, Summary
+from db.models import Conversation, EvidenceOutbox, Message, Project, Summary, Workspace
 
 record_event = outbox.record
 
 
-def list_projects(session: Session, archived: bool | None = None) -> Sequence[Project]:
+def list_workspaces(session: Session) -> Sequence[Workspace]:
+    return session.scalars(select(Workspace).order_by(Workspace.created_at, Workspace.id)).all()
+
+
+def get_workspace(session: Session, workspace_id: str) -> Workspace | None:
+    return session.get(Workspace, workspace_id)
+
+
+def first_workspace(session: Session) -> Workspace | None:
+    stmt = select(Workspace).order_by(Workspace.created_at, Workspace.id).limit(1)
+    return session.scalars(stmt).first()
+
+
+def workspace_name_taken(session: Session, name: str, other_than: str | None = None) -> bool:
+    """Names are compared without case: "Clients" and "clients" look the same in the menu."""
+    stmt = select(func.count()).where(func.lower(Workspace.name) == name.lower())
+    if other_than is not None:
+        stmt = stmt.where(Workspace.id != other_than)
+    return session.scalar(stmt) != 0
+
+
+def list_projects(
+    session: Session, archived: bool | None = None, workspace_id: str | None = None
+) -> Sequence[Project]:
     stmt = select(Project)
+    if workspace_id is not None:
+        stmt = stmt.where(Project.workspace_id == workspace_id)
     if archived is not None:
         stmt = stmt.where(Project.archived.is_(archived))
     return session.scalars(stmt.order_by(Project.created_at.desc())).all()
@@ -23,8 +48,10 @@ def get_project(session: Session, project_id: str) -> Project | None:
     return session.get(Project, project_id)
 
 
-def name_taken(session: Session, name: str) -> bool:
-    return session.scalar(select(func.count()).where(Project.name == name)) != 0
+def name_taken(session: Session, name: str, workspace_id: str) -> bool:
+    """A project name only has to be new inside its own workspace."""
+    stmt = select(func.count()).where(Project.name == name, Project.workspace_id == workspace_id)
+    return session.scalar(stmt) != 0
 
 
 def add(session: Session, *rows: object) -> None:

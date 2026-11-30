@@ -14,8 +14,18 @@ export type MessageStatus = 'complete' | 'partial' | 'error' | 'stopped' | 'stre
 export type ModelTier = 'small' | 'medium' | 'large'
 export type EngineBuild = 'cpu' | 'vulkan'
 
+/** A set of projects the menu switches between. Nothing in one workspace shows in another. */
+export interface Workspace {
+  id: string
+  name: string
+  created_at: string
+  updated_at: string
+}
+
 export interface Project {
   id: string
+  /** The workspace the project and its conversations belong to. */
+  workspace_id: string
   name: string
   classification: Classification
   classification_source: ClassificationSource

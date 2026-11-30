@@ -33,13 +33,15 @@ from aios_common import keystore
 from aios_common.canonical import b64url
 from db import lookups, migrate
 from db.base import utcnow
-from db.models import Project
+from db.models import Project, Workspace
 from db.session import KEYSTORE_ENTRY as DB_KEY_ENTRY
 from db.session import Database
 from db.sqlcipher import backup_encrypted, integrity_ok
 
 SIGNING_ENTRY = "evidence-signing-seed"
-DEFAULT_PROJECT = "My project"
+DEFAULT_PROJECT = "My Project"
+# The workspace the default project goes into (the same name as for upgraded stores, 0019).
+DEFAULT_WORKSPACE = "My Workspace"
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
@@ -172,8 +174,13 @@ def create_project(session: Session) -> Completed:
         raise AppError("store_not_created", 409)
     project = repo.first_project(session)
     if project is None:
+        workspace = repo.first_workspace(session)
+        if workspace is None:
+            workspace = Workspace(id=str(uuid.uuid4()), name=DEFAULT_WORKSPACE)
+            repo.add(session, workspace)
         project = Project(
             id=str(uuid.uuid4()),
+            workspace_id=workspace.id,
             name=DEFAULT_PROJECT,
             classification="restricted",
             classification_source="project",

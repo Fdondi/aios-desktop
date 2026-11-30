@@ -14,6 +14,7 @@ import { Kbd } from '@/components/ui/layout'
 import { Tooltip } from '@/components/ui/overlays'
 import { useEngineStatus } from './useEngineStatus'
 import { CreateProjectDialog } from '@/features/projects/ProjectDialogs'
+import { WorkspaceSwitcher } from '@/features/projects/WorkspaceSwitcher'
 
 export type SidebarMode = 'full' | 'rail' | 'sheet'
 
@@ -87,6 +88,11 @@ export function Sidebar({ mode = 'full', onCollapse, onExpand }: { mode?: Sideba
             </IconButton>
           </Tooltip>
         )}
+      </div>
+
+      {/* Workspace: the projects and conversations below are this workspace's only */}
+      <div className={cn('px-3 pb-2', collapsed && 'flex justify-center')}>
+        <WorkspaceSwitcher collapsed={collapsed} />
       </div>
 
       {/* Search */}
