@@ -146,6 +146,7 @@ class LocalModels:
         for attempt in (1, 2):
             engine = self._call(self._manager.acquire(model.path))
             sent = False
+            stream: engine_client.Streamed | None = None
             try:
                 stream = engine_client.stream_chat(engine, messages)
                 for chunk in stream:
@@ -158,6 +159,10 @@ class LocalModels:
                 if not lost:
                     raise
             finally:
+                # Stop closes this generator. Close the engine request now: left to the garbage
+                # collector, llama-server would keep writing the whole answer.
+                if stream is not None:
+                    stream.close()
                 self._release()
         raise EngineError("engine_failed")
 

@@ -42,6 +42,26 @@ export function wordsPerSecond(tokensPerSecond: number): number {
 }
 
 /**
+ * The longest message a local AI model takes, from the backend's budget (G-04, ADR 0017): the
+ * context the engine is started with, less the answer's reserve and the AIOS system prompt.
+ * The backend owns these figures; services/backend/tests/test_g04_tokens.py keeps them equal.
+ */
+export const ENGINE_CONTEXT_TOKENS = 16384
+export const ANSWER_RESERVE_TOKENS = 1500
+export const SYSTEM_PROMPT_TOKENS = 220
+/**
+ * Words per token in the strictest case: the backend estimates (characters / 3.5, plus 20%) and
+ * a word takes 7 characters with its space (long Italian or German words).
+ */
+const WORDS_PER_TOKEN = 3.5 / (7 * 1.2)
+
+/** "about 6,000 words", rounded down to a thousand, so a message of that length fits. */
+export function messageLimitWords(contextLength: number): number {
+  const tokens = Math.min(contextLength, ENGINE_CONTEXT_TOKENS) - ANSWER_RESERVE_TOKENS - SYSTEM_PROMPT_TOKENS
+  return Math.max(0, Math.floor((tokens * WORDS_PER_TOKEN) / 1000) * 1000)
+}
+
+/**
  * How a model will run on this computer, as a person would say it. The backend decides
  * (where it fits, how fast it writes); this only words it.
  */

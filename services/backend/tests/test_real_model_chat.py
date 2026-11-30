@@ -9,17 +9,26 @@ AIOS_TEST_MODEL (a small GGUF) are set, as in the CI engine jobs.
 import dataclasses
 import json
 import os
+import threading
+import time
 from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from typing import Any
 
+import psutil
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 from tests.conftest import LAUNCH_TOKEN, LOOPBACK
 from tests.test_setup import first_run
 
+from aios_backend.__main__ import bind_loopback
 from aios_backend.apps.models.models import InstalledModel
 from aios_backend.config import Settings
+from aios_backend.gateway.app import create_gateway_app
 from aios_backend.main import create_app
+from aios_backend.providers import ProviderRouter
 from db.base import utcnow
 from db.session import Database
 
@@ -89,3 +98,71 @@ def test_m03_a_real_model_streams_its_answer(real: TestClient) -> None:
     stored = real.get(f"/conversations/{conv}/messages").json()
     assert stored[-1]["role"] == "assistant" and stored[-1]["content"].strip()
     assert json.dumps(stored)  # nothing unserialisable was stored
+
+
+@contextmanager
+def through_the_gateway(c: TestClient) -> Iterator[None]:
+    """Chat answers the way backend.exe wires them: provider router -> gateway (its own loopback
+    server) -> the local model module -> llama-server."""
+    local = c.app.state.answers  # type: ignore[attr-defined]
+    sock = bind_loopback(0)
+    server = uvicorn.Server(
+        uvicorn.Config(create_gateway_app(local), log_config=None, access_log=False, lifespan="off")
+    )
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    while not server.started:
+        assert thread.is_alive()
+        time.sleep(0.01)
+    c.app.state.answers = ProviderRouter(local, f"http://127.0.0.1:{sock.getsockname()[1]}")  # type: ignore[attr-defined]
+    try:
+        yield
+    finally:
+        c.app.state.answers = local  # type: ignore[attr-defined]
+        server.should_exit = True
+        thread.join(10)
+
+
+@pytest.mark.parametrize("path", ["direct", "gateway"])
+def test_g02_stop_halts_the_real_engine_and_it_keeps_answering(real: TestClient, path: str) -> None:
+    """Stop mid-answer: the engine stops working on it at once (its CPU time stops growing; an
+    answer still being written would keep at least one core busy), the words so far are kept,
+    and the same engine process answers the next question."""
+    with through_the_gateway(real) if path == "gateway" else nullcontext():
+        _stop_and_ask_again(real)
+
+
+def _stop_and_ask_again(real: TestClient) -> None:
+    conv = _conversation(real)
+    sent: dict[str, Any] = {}
+    long = "Count from 1 to 1000, one number per line."
+    worker = threading.Thread(
+        target=lambda: sent.update(
+            r=real.post(f"/conversations/{conv}/messages", json={"text": long})
+        )
+    )
+    worker.start()
+    deadline = time.monotonic() + 120  # the first start loads the model
+    while not (real.get(f"/conversations/{conv}/generation").json()["text"] or "").strip():
+        assert time.monotonic() < deadline, "no words arrived"
+        time.sleep(0.02)
+
+    stopped = real.post(f"/conversations/{conv}/stop")
+    worker.join(10)
+    assert not worker.is_alive()
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["status"] == "stopped" and stopped.json()["content"].strip()
+
+    engine = real.app.state.engine._engine  # type: ignore[attr-defined]
+    proc = psutil.Process(engine.process.pid)
+    time.sleep(0.5)  # a token or two on the slowest machine
+    before = sum(proc.cpu_times()[:2])
+    time.sleep(1.0)
+    busy = sum(proc.cpu_times()[:2]) - before
+    assert busy < 0.3, f"the engine kept working for {busy:.2f} s of CPU after Stop"
+
+    again = real.post(f"/conversations/{conv}/messages", json={"text": "Say hello in one word."})
+    assert again.status_code in (200, 201), again.text
+    assert again.json()["assistant"]["status"] == "complete"
+    assert real.app.state.engine._engine.process.pid == engine.process.pid  # type: ignore[attr-defined]
+    assert real.get("/health").json()["engine"] == "ok"

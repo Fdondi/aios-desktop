@@ -7,7 +7,7 @@ import { selectCompanyModelName, useStore } from '@/lib/store'
 import { isChatResource, resourceForModel, resourceModels, type Conversation, type LinkedResource } from '@/lib/types'
 import { cn } from '@/lib/cn'
 import { RESOURCE_LOGO } from '@/assets/icons'
-import { modelLabel, sizeBlurb } from '@/lib/words'
+import { messageLimitWords, modelLabel, sizeBlurb } from '@/lib/words'
 import { STARTERS } from '@/data/stack'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/feedback'
@@ -68,6 +68,8 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
   // Company or a linked resource: the answer comes from outside this computer.
   const isCompany = conversation.current_provider === 'company' || isResource
   const currentModel = installed.find((m) => m.id === conversation.model_id)
+  // A local message too long for the model (413 message_too_large) says how much it takes.
+  const limitWords = currentModel ? messageLimitWords(currentModel.context_length) : 0
   const companyModel = useStore(selectCompanyModelName)
   const currentLabel = isResource
     ? `${resourceName} · ${resourceModel?.name ?? conversation.model_id ?? 'cloud'}`
@@ -239,6 +241,7 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
       <div className="mx-auto max-w-[760px]">
         {tooLong && (
           <Callout tone="deny" compact className="mb-3" title="That message is too long.">
+            {limitWords > 0 && `This AI model takes up to about ${limitWords.toLocaleString('en-GB')} words at a time. `}
             Try sending it in two parts.
           </Callout>
         )}

@@ -25,12 +25,14 @@ Security-relevant path: every change here needs the technical reviewer (.github/
 
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any, Literal
 
+import anyio
 from fastapi import FastAPI, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import iterate_in_threadpool
 from starlette.types import ASGIApp
 
 from aios_backend.apps.chat.answers import AnswerSource
@@ -96,6 +98,20 @@ def _usage(chunks: object) -> dict[str, int] | None:
     if isinstance(usage, tuple) and len(usage) == 2 and all(isinstance(n, int) for n in usage):
         return {"prompt_tokens": usage[0], "completion_tokens": usage[1]}
     return None
+
+
+async def _closing(lines: Iterator[str]) -> AsyncIterator[str]:
+    """Stream ``lines`` and close them however the stream ends. When the caller hangs up (Stop),
+    Starlette stops reading but leaves a plain iterator open, and the answer behind it would go on
+    being written. Closing it closes the request to the engine."""
+    try:
+        async for line in iterate_in_threadpool(lines):
+            yield line
+    finally:
+        close = getattr(lines, "close", None)
+        if callable(close):
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(close)
 
 
 def create_gateway_app(
@@ -172,7 +188,7 @@ def create_gateway_app(
                 if callable(close):
                     close()  # the caller went away (Stop): the engine stops too
 
-        return StreamingResponse(events(), media_type="text/event-stream")
+        return StreamingResponse(_closing(events()), media_type="text/event-stream")
 
     return LoopbackTokenMiddleware(app, expected=lambda: derive(GATEWAY_PURPOSE).encode())
 

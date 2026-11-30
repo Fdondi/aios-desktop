@@ -6,13 +6,17 @@ The provider router is the only caller: chat never talks to a model itself (inva
 """
 
 import json
+import threading
+import time
 from collections.abc import Iterator
 
 import httpx
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 from tests.conftest import LAUNCH_TOKEN, LOOPBACK, FakeAnswers
 
+from aios_backend.__main__ import bind_loopback
 from aios_backend.config import Settings
 from aios_backend.gateway.app import GATEWAY_PURPOSE, create_gateway_app
 from aios_backend.main import create_app
@@ -159,6 +163,48 @@ def test_the_router_stops_the_gateway_request_when_closed(
     chunks = router.answer("local", "m1", BODY["messages"])
     assert next(chunks)
     chunks.close()  # Stop: chat closes the iterator; the request to the gateway ends with it
+
+
+class EndlessAnswers(FakeAnswers):
+    """Words until it is closed, like an engine writing a long answer."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = threading.Event()
+
+    def answer(self, provider: str, model_id: str, messages: list[dict[str, str]]) -> Iterator[str]:
+        try:
+            while True:
+                time.sleep(0.01)
+                yield " word"
+        finally:
+            self.closed.set()
+
+
+def test_g02_when_the_router_hangs_up_the_gateway_closes_the_answer() -> None:
+    """Stop through a real gateway server: the router closes its request, and the gateway closes
+    the answer behind it, so the engine stops writing (left open, it writes the whole answer)."""
+    engine_side = EndlessAnswers()
+    sock = bind_loopback(0)
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_gateway_app(engine_side), log_config=None, access_log=False, lifespan="off"
+        )
+    )
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        while not server.started:
+            assert thread.is_alive()
+            time.sleep(0.01)
+        router = ProviderRouter(engine_side, f"http://127.0.0.1:{sock.getsockname()[1]}")
+        chunks = router.answer("local", "m1", BODY["messages"])
+        assert next(chunks) and next(chunks)
+        chunks.close()
+        assert engine_side.closed.wait(5), "the gateway left the answer running"
+    finally:
+        server.should_exit = True
+        thread.join(10)
 
 
 def test_router_uses_loopback_only() -> None:
