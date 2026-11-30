@@ -69,7 +69,7 @@ export function KnowledgeView() {
 
   const ask = async (doc: KnowledgeDoc) => {
     const open = api.projects.list().filter((p) => !p.archived)
-    const project = open.find((p) => p.id === lastProjectId) ?? open[0] ?? (await api.projects.create({ name: 'My workspace', classification: 'restricted' }))
+    const project = open.find((p) => p.id === lastProjectId) ?? open[0] ?? (await api.projects.create({ name: 'My project', classification: 'restricted' }))
     const conversation = project && (await api.conversations.create(project.id, `About ${truncate(stem(doc.name), 48)}`))
     if (project && conversation) navigate(`/projects/${project.id}/c/${conversation.id}`, { state: { draftText: `About “${doc.name}” in my secure knowledge: ` } })
   }
