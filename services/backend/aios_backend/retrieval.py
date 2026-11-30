@@ -287,9 +287,14 @@ def select(
     parts = [p for i, (_, text, pages) in enumerate(documents) for p in split(i, text, pages)]
     chosen: list[Part] = []
     used = 0
-    for part in rank(parts, question, [name for name, _, _ in documents]):
+    ranked = rank(parts, question, [name for name, _, _ in documents])
+    # Every document chosen is seen: first the best part of each, then the rest by rank.
+    best: dict[int, Part] = {}
+    for part in ranked:
+        best.setdefault(part.doc, part)
+    for part in [*best.values(), *ranked]:
         cost = len(part.text) + 16
-        if used + cost > room:
+        if part in chosen or used + cost > room:
             continue
         chosen.append(part)
         used += cost

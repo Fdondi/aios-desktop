@@ -91,3 +91,13 @@ def test_forms_of_a_word_find_the_same_page() -> None:
     parts = retrieval.split(0, text)
     assert retrieval.rank(parts, "Who owns the handbook?")[0].page == 12
     assert retrieval.rank(parts, "Where does a visitor park?")[0].page == 21
+
+
+def test_every_chosen_document_is_seen() -> None:
+    """With several documents and a general question, each one sends at least its best part."""
+    big = page_text(40, words=600)
+    slides = page_text(20, {17: "Launch date: the new mobile app launches on 15 March."}, words=40)
+    stock = "Part 001, Karachi, 12\n" * 200
+    docs = [("stock.xlsx", stock, None), ("roadmap.pptx", slides, 20), ("report.pdf", big, 40)]
+    chosen = dict(retrieval.select(docs, "what is the content inside these documents", 5_800))
+    assert set(chosen) == {"stock.xlsx", "roadmap.pptx", "report.pdf"}
