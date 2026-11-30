@@ -8,10 +8,33 @@ from pydantic import BaseModel, ConfigDict, Field
 Classification = Literal["restricted", "internal", "public"]
 
 
+class WorkspaceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkspaceCreate(BaseModel):
+    """A workspace is made together with its first project, so it is never empty."""
+
+    name: str = Field(max_length=200)
+    first_project_name: str = Field(max_length=200)
+    # Restricted unless the user picks Internal or Public (M-04, AC-05), as for any project.
+    classification: Classification = "restricted"
+
+
+class WorkspacePatch(BaseModel):
+    name: str = Field(max_length=200)
+
+
 class ProjectOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    workspace_id: str
     name: str
     classification: Classification
     classification_source: Literal["project", "import", "review"]
@@ -22,10 +45,17 @@ class ProjectOut(BaseModel):
     updated_at: datetime
 
 
+class WorkspaceCreated(BaseModel):
+    workspace: WorkspaceOut
+    project: ProjectOut
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(max_length=200)
     # Restricted unless the user picks Internal or Public at creation (M-04, AC-05).
     classification: Classification = "restricted"
+    # None: the first workspace (made if there is none), for callers older than workspaces.
+    workspace_id: str | None = Field(default=None, max_length=64)
 
 
 class ProjectPatch(BaseModel):
@@ -67,6 +97,7 @@ class ExportOut(BaseModel):
 
 class ImportIn(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
+    workspace_id: str | None = Field(default=None, max_length=64)  # None: the first workspace
 
 
 class ImportOut(BaseModel):

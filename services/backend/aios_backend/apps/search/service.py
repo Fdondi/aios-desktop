@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from aios_backend.apps.search import repository as repo
 from aios_backend.apps.search.schemas import SearchHit
+from aios_backend.errors import not_found
 
 MIN_QUERY = 2
 MAX_HITS = 60  # default
@@ -28,12 +29,17 @@ def search(
     role: str | None = None,
     include_archived: bool = True,
     limit: int = MAX_HITS,
+    workspace_id: str | None = None,
 ) -> list[SearchHit]:
+    """``workspace_id``: only that workspace's conversations (the app always gives it); None
+    searches every workspace."""
+    if workspace_id is not None and not repo.workspace_exists(session, workspace_id):
+        raise not_found("workspace")
     query = q.strip()
     if len(query) < MIN_QUERY:
         return []
     rows = repo.matching_messages(
-        session, query, min(limit, LIMIT_CAP), project_id, role, include_archived
+        session, query, min(limit, LIMIT_CAP), project_id, role, include_archived, workspace_id
     )
     return [
         SearchHit(

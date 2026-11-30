@@ -1,4 +1,9 @@
-"""Project rules: classification (M-04), the Company AI default (M-09) and Project Package v1.
+"""Project rules: workspaces, classification (M-04), the Company AI default (M-09) and Project
+Package v1.
+
+A workspace holds projects; a project and everything in it belongs to exactly one workspace, and
+lists and imports take the workspace they are for. Workspaces themselves are not recorded in the
+evidence log: they only group projects, whose events are recorded as before.
 
 Every change that the evidence log covers queues its event in the same transaction
 (``db.outbox``). Event bodies hold ids, classes and counts only, never names.
@@ -21,15 +26,19 @@ from aios_backend.apps.projects.schemas import (
     PackageRecordOut,
     ProjectOut,
     ReclassifyOut,
+    WorkspaceCreated,
+    WorkspaceOut,
 )
 from aios_backend.config import APP_VERSION, Settings
 from aios_backend.errors import AppError, not_found
 from aios_common.canonical import sha256_hex, utc_time
-from db.models import Conversation, Message, Project, Summary
+from db.models import Conversation, Message, Project, Summary, Workspace
 
 CLASS_ORDER = {"restricted": 0, "internal": 1, "public": 2}
 LABEL = {"restricted": "Restricted", "internal": "Internal", "public": "Public"}
 UNTITLED = "Untitled project"
+# The workspace made for projects that name none (first run, upgrades, older callers).
+FIRST_WORKSPACE = "My Workspace"
 # chats.db status -> Project Package status, and back
 STATUS_OUT = {"complete": "ok", "partial": "cancelled", "stopped": "cancelled", "error": "error"}
 STATUS_IN = {"ok": "complete", "cancelled": "stopped", "error": "error"}
@@ -54,17 +63,82 @@ def _get(session: Session, project_id: str) -> Project:
     return project
 
 
-def list_projects(session: Session, archived: bool | None = None) -> list[Project]:
-    return list(repo.list_projects(session, archived))
+# ------------------------------------------------------------------ workspaces
+def _required(name: str) -> str:
+    clean = name.strip()
+    if not clean:
+        raise AppError("name_required", 422)
+    return clean
+
+
+def _workspace(session: Session, workspace_id: str) -> Workspace:
+    found = repo.get_workspace(session, workspace_id)
+    if found is None:
+        raise not_found("workspace")
+    return found
+
+
+def workspace_for(session: Session, workspace_id: str | None) -> Workspace:
+    """The workspace asked for, or with None the first one: made if there is none yet."""
+    if workspace_id is not None:
+        return _workspace(session, workspace_id)
+    found = repo.first_workspace(session)
+    if found is None:
+        found = Workspace(id=_new_id(), name=FIRST_WORKSPACE)
+        repo.add(session, found)
+    return found
+
+
+def list_workspaces(session: Session) -> list[Workspace]:
+    return list(repo.list_workspaces(session))
+
+
+def create_workspace(
+    session: Session, name: str, first_project_name: str, classification: str
+) -> WorkspaceCreated:
+    clean, first = _required(name), _required(first_project_name)
+    if repo.workspace_name_taken(session, clean):
+        raise AppError("workspace_name_taken", 409)
+    workspace = Workspace(id=_new_id(), name=clean)
+    repo.add(session, workspace)
+    project = create_project(session, first, classification, workspace.id)
+    return WorkspaceCreated(
+        workspace=WorkspaceOut.model_validate(workspace),
+        project=ProjectOut.model_validate(project),
+    )
+
+
+def rename_workspace(session: Session, workspace_id: str, name: str) -> Workspace:
+    workspace = _workspace(session, workspace_id)
+    clean = _required(name)
+    if repo.workspace_name_taken(session, clean, other_than=workspace.id):
+        raise AppError("workspace_name_taken", 409)
+    workspace.name = clean
+    workspace.updated_at = _now()
+    session.flush()
+    return workspace
+
+
+# ------------------------------------------------------------------ projects
+def list_projects(
+    session: Session, archived: bool | None = None, workspace_id: str | None = None
+) -> list[Project]:
+    if workspace_id is not None:
+        _workspace(session, workspace_id)
+    return list(repo.list_projects(session, archived, workspace_id))
 
 
 def get_project(session: Session, project_id: str) -> Project:
     return _get(session, project_id)
 
 
-def create_project(session: Session, name: str, classification: str) -> Project:
+def create_project(
+    session: Session, name: str, classification: str, workspace_id: str | None = None
+) -> Project:
+    workspace = workspace_for(session, workspace_id)
     project = Project(
         id=_new_id(),
+        workspace_id=workspace.id,
         name=name.strip() or UNTITLED,
         classification=classification,
         classification_source="project",
@@ -140,6 +214,7 @@ def reclassify(session: Session, project_id: str, to: str) -> ReclassifyOut:
     # Lowering: a reviewed copy with provenance; the original stays as it is.
     copy = Project(
         id=_new_id(),
+        workspace_id=original.workspace_id,
         name=f"{original.name} ({LABEL[to]} copy)"[:200],
         description=original.description,
         classification=to,
@@ -435,7 +510,7 @@ def _kept(extra: dict[str, object], source: str, original_id: str | None) -> str
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
-def import_project(session: Session, raw_path: str) -> ImportOut:
+def import_project(session: Session, raw_path: str, workspace_id: str | None = None) -> ImportOut:
     path = _check_path(raw_path, ".aiosproj")
     try:
         data = path.read_bytes()
@@ -465,11 +540,13 @@ def import_project(session: Session, raw_path: str) -> ImportOut:
     # All-or-nothing: everything below runs in the request's single transaction.
     seen_before = repo.imported_before(session, pkg.manifest.package_id)
     name = pkg.project.name
-    renamed = repo.name_taken(session, name)
+    workspace = workspace_for(session, workspace_id)
+    renamed = repo.name_taken(session, name, workspace.id)
     if renamed:
         name = f"{name[:189]} (imported)"
     project = Project(
         id=new_id(pkg.project.id),
+        workspace_id=workspace.id,
         name=name,
         description=pkg.project.description,
         classification=pkg.project.classification,  # imported unchanged, never lowered

@@ -56,10 +56,10 @@ export function HomeView() {
 
   const recent = useMemo(() => [...conversations].filter((c) => !c.archived).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 5), [conversations])
 
-  /** The project new work goes into: the one last used, else the first, else a new "My project". */
+  /** The project new work goes into: the one last used, else the first, else a new "My Project". */
   const workProject = async () => {
     const open = projects.filter((p) => !p.archived)
-    return open.find((p) => p.id === lastProjectId) ?? open[0] ?? (await api.projects.create({ name: 'My project', classification: 'restricted' }))
+    return open.find((p) => p.id === lastProjectId) ?? open[0] ?? (await api.projects.create({ name: 'My Project', classification: 'restricted' }))
   }
 
   const start = async (starter: Starter, withExample = false) => {

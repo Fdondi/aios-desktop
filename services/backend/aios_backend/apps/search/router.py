@@ -19,5 +19,6 @@ def search(
     role: Literal["user", "assistant"] | None = None,
     include_archived: bool = True,
     limit: Annotated[int, Query(ge=1, le=200)] = 60,
+    workspace_id: Annotated[str | None, Query(max_length=64)] = None,
 ) -> list[SearchHit]:
-    return service.search(session, q, project_id, role, include_archived, limit)
+    return service.search(session, q, project_id, role, include_archived, limit, workspace_id)

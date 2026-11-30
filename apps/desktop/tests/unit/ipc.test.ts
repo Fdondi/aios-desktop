@@ -28,6 +28,82 @@ describe("ipc registry", () => {
   });
 });
 
+describe("workspaces", () => {
+  const WORKSPACE = {
+    id: "w1",
+    name: "Clients",
+    created_at: "2026-11-30T10:00:00Z",
+    updated_at: "2026-11-30T10:00:00Z",
+  };
+  const PROJECT = {
+    id: "p1",
+    workspace_id: "w1",
+    name: "Acme",
+    classification: "restricted",
+    classification_source: "project",
+    derived_from_project_id: null,
+    company_ai_enabled: false,
+    archived: false,
+    created_at: "2026-11-30T10:00:00Z",
+    updated_at: "2026-11-30T10:00:00Z",
+  };
+  const backendWith = (answer: unknown) => {
+    const request = vi.fn(async () => answer);
+    return { request, backend: { apiPort: 1, client: { request } } as never };
+  };
+
+  it("creates a workspace with both names, and refuses a missing one before the backend", async () => {
+    const { handlers } = await import("../../src/main/ipc/index.js");
+    const { request, backend } = backendWith({ workspace: WORKSPACE, project: PROJECT });
+    const input = { name: "Clients", first_project_name: "Acme" };
+    await expect(handlers["workspaces.create"]!(backend, input)).resolves.toEqual({
+      workspace: WORKSPACE,
+      project: PROJECT,
+    });
+    expect(request).toHaveBeenCalledWith("POST", "/workspaces", input);
+    request.mockClear();
+    for (const bad of [{ name: "  ", first_project_name: "Acme" }, { name: "Clients" }, { ...input, extra: 1 }]) {
+      await expect(handlers["workspaces.create"]!(backend, bad)).rejects.toThrow();
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("asks for one workspace's projects, and never with an id that could change the path", async () => {
+    const { handlers } = await import("../../src/main/ipc/index.js");
+    const { request, backend } = backendWith([PROJECT]);
+    await handlers["projects.list"]!(backend, "w1");
+    expect(request).toHaveBeenCalledWith("GET", "/projects?workspace_id=w1");
+    await handlers["projects.list"]!(backend);
+    expect(request).toHaveBeenLastCalledWith("GET", "/projects");
+    request.mockClear();
+    await expect(handlers["projects.list"]!(backend, "w1&archived=true")).rejects.toThrow();
+    await expect(handlers["workspaces.rename"]!(backend, "../x", { name: "N" })).rejects.toThrow();
+    await expect(handlers["search.query"]!(backend, "lease", "w1/../")).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("searches and imports inside the workspace it is given", async () => {
+    const { handlers } = await import("../../src/main/ipc/index.js");
+    const { request, backend } = backendWith([]);
+    await handlers["search.query"]!(backend, "lease terms", "w1");
+    expect(request).toHaveBeenCalledWith("GET", "/search?q=lease%20terms&workspace_id=w1");
+    request.mockResolvedValueOnce({
+      project_id: "p2",
+      project_name: "P",
+      conversations: 0,
+      messages: 0,
+      summaries: 0,
+      warnings: [],
+      remapped: false,
+    });
+    await handlers["projects.importPackage"]!(backend, "C:\\pkg.aiosproj", "w1");
+    expect(request).toHaveBeenLastCalledWith("POST", "/projects/import", {
+      path: "C:\\pkg.aiosproj",
+      workspace_id: "w1",
+    });
+  });
+});
+
 describe("backend client", () => {
   afterEach(() => vi.unstubAllGlobals());
 

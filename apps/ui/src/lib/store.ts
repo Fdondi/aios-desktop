@@ -26,6 +26,7 @@ import type {
   Summary,
   Toast,
   UpdateNotice,
+  Workspace,
 } from './types'
 import { uuid } from './hash'
 import { catalogueEntry } from '@/data/catalogue'
@@ -46,6 +47,8 @@ const STORAGE_KEY = 'aios-ui-v1'
 interface Persisted {
   sidebarCollapsed: boolean
   lastProjectId: string | null
+  /** The workspace the menu shows (an id, never a name or any content). */
+  workspaceId: string | null
   setup: SetupProgress
 }
 
@@ -87,6 +90,9 @@ export interface ModelChoicePrompt {
 }
 
 export interface AppState {
+  /** Every workspace, oldest first; the menu switches between them. */
+  workspaces: Workspace[]
+  /** Only the current workspace's projects (and below, their conversations). */
   projects: Project[]
   conversations: Conversation[]
   messages: Message[]
@@ -118,6 +124,8 @@ export interface AppState {
     firstRunComplete: boolean
     sidebarCollapsed: boolean
     lastProjectId: string | null
+    /** The workspace the menu shows; null until the workspaces have loaded. */
+    workspaceId: string | null
     commandOpen: boolean
     /** Setup is running on an installation that never had data. */
     freshInstall: boolean
@@ -136,6 +144,8 @@ export interface AppActions {
   resetFirstRun: () => void
   setSidebarCollapsed: (v: boolean) => void
   setLastProject: (id: string | null) => void
+  /** Only remembers the choice; `switchWorkspace` in `@/lib/api` also loads it. */
+  setWorkspace: (id: string | null) => void
   setCommandOpen: (v: boolean) => void
   toast: (t: Omit<Toast, 'id'>) => void
   dismissToast: (id: string) => void
@@ -188,10 +198,11 @@ export function isLowering(from: Classification, to: Classification) {
 export const useStore = create<Store>()((set, get) => {
   const persist = () => {
     const { ui } = get()
-    savePersisted({ sidebarCollapsed: ui.sidebarCollapsed, lastProjectId: ui.lastProjectId, setup: ui.setup })
+    savePersisted({ sidebarCollapsed: ui.sidebarCollapsed, lastProjectId: ui.lastProjectId, workspaceId: ui.workspaceId, setup: ui.setup })
   }
 
   return {
+    workspaces: [],
     projects: [],
     conversations: [],
     messages: [],
@@ -218,6 +229,7 @@ export const useStore = create<Store>()((set, get) => {
       firstRunComplete: false,
       sidebarCollapsed: persisted.sidebarCollapsed ?? false,
       lastProjectId: persisted.lastProjectId ?? null,
+      workspaceId: persisted.workspaceId ?? null,
       commandOpen: false,
       freshInstall: false,
     },
@@ -233,7 +245,7 @@ export const useStore = create<Store>()((set, get) => {
       persist()
     },
     resetFirstRun: () => {
-      set((s) => ({ ui: { ...s.ui, firstRunComplete: false, freshInstall: true, lastProjectId: null, setup: { step: 0, keyShownUnconfirmed: false } } }))
+      set((s) => ({ ui: { ...s.ui, firstRunComplete: false, freshInstall: true, lastProjectId: null, workspaceId: null, setup: { step: 0, keyShownUnconfirmed: false } } }))
       persist()
     },
     setSidebarCollapsed: (v) => {
@@ -242,6 +254,10 @@ export const useStore = create<Store>()((set, get) => {
     },
     setLastProject: (id) => {
       set((s) => ({ ui: { ...s.ui, lastProjectId: id } }))
+      persist()
+    },
+    setWorkspace: (id) => {
+      set((s) => ({ ui: { ...s.ui, workspaceId: id } }))
       persist()
     },
     setCommandOpen: (v) => set((s) => ({ ui: { ...s.ui, commandOpen: v } })),

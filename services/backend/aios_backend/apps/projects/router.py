@@ -1,6 +1,9 @@
-"""HTTP endpoints for projects (MVP 9.3). Thin: validate, call the service, return a schema."""
+"""HTTP endpoints for workspaces and projects (MVP 9.3). Thin: validate, call the service, return
+a schema."""
 
-from fastapi import APIRouter, status
+from typing import Annotated
+
+from fastapi import APIRouter, Query, status
 
 from aios_backend.apps.projects import service
 from aios_backend.apps.projects.schemas import (
@@ -15,6 +18,10 @@ from aios_backend.apps.projects.schemas import (
     ProjectPatch,
     Reclassify,
     ReclassifyOut,
+    WorkspaceCreate,
+    WorkspaceCreated,
+    WorkspaceOut,
+    WorkspacePatch,
 )
 from aios_backend.deps import AppSettings
 from db.session import DbSession
@@ -22,15 +29,46 @@ from db.session import DbSession
 router = APIRouter(tags=["projects"])
 
 
-@router.get("/projects", summary="All projects, newest first (optionally only archived or active)")
-def list_projects(session: DbSession, archived: bool | None = None) -> list[ProjectOut]:
-    return [ProjectOut.model_validate(p) for p in service.list_projects(session, archived)]
+# ------------------------------------------------------------------ workspaces
+@router.get("/workspaces", summary="All workspaces, oldest first")
+def list_workspaces(session: DbSession) -> list[WorkspaceOut]:
+    return [WorkspaceOut.model_validate(w) for w in service.list_workspaces(session)]
+
+
+@router.post(
+    "/workspaces",
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a workspace together with its first project",
+)
+def create_workspace(body: WorkspaceCreate, session: DbSession) -> WorkspaceCreated:
+    return service.create_workspace(
+        session, body.name, body.first_project_name, body.classification
+    )
+
+
+@router.patch("/workspaces/{workspace_id}", summary="Rename a workspace")
+def rename_workspace(workspace_id: str, body: WorkspacePatch, session: DbSession) -> WorkspaceOut:
+    return WorkspaceOut.model_validate(service.rename_workspace(session, workspace_id, body.name))
+
+
+# ------------------------------------------------------------------ projects
+@router.get(
+    "/projects",
+    summary="Projects, newest first: of one workspace, and optionally only archived or active",
+)
+def list_projects(
+    session: DbSession,
+    archived: bool | None = None,
+    workspace_id: Annotated[str | None, Query(max_length=64)] = None,
+) -> list[ProjectOut]:
+    found = service.list_projects(session, archived, workspace_id)
+    return [ProjectOut.model_validate(p) for p in found]
 
 
 @router.post("/projects", status_code=status.HTTP_201_CREATED, summary="Create a project")
 def create_project(body: ProjectCreate, session: DbSession) -> ProjectOut:
     return ProjectOut.model_validate(
-        service.create_project(session, body.name, body.classification)
+        service.create_project(session, body.name, body.classification, body.workspace_id)
     )
 
 
@@ -81,7 +119,7 @@ def export_project(project_id: str, body: ExportIn, session: DbSession) -> Expor
     summary="Import a Project Package v1 file (all or nothing)",
 )
 def import_project(body: ImportIn, session: DbSession) -> ImportOut:
-    return service.import_project(session, body.path)
+    return service.import_project(session, body.path, body.workspace_id)
 
 
 @router.get("/projects/{project_id}/packages", summary="Export and import history, newest first")

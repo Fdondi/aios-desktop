@@ -27,10 +27,24 @@ from db.base import ID, Base, Timestamps, UTCDateTime, utcnow
 ENUM = String(16)  # classification, provider, role, status: checked by the API schemas
 
 
+class Workspace(Timestamps, Base):
+    """A set of projects the menu switches between. A workspace's projects, their conversations
+    and its search results never show in another workspace. The first one is made on first run,
+    or on upgrade for the projects that already exist (migration 0019)."""
+
+    __tablename__ = "workspaces"
+
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+
+
 class Project(Timestamps, Base):
     __tablename__ = "projects"
 
     id: Mapped[str] = mapped_column(ID, primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     classification: Mapped[str] = mapped_column(ENUM)

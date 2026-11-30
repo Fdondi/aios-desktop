@@ -9,14 +9,29 @@ import {
   ProjectCreate,
   ProjectPatch,
   Reclassified,
+  Workspace,
+  WorkspaceCreate,
+  WorkspaceCreated,
+  WorkspacePatch,
 } from "@aios/bridge-contract";
 import { pickFile, pickSaveTarget } from "./dialogs.js";
 import type { Handler } from "./index.js";
 
 const path = (id: unknown) => `/projects/${Id.parse(id)}`;
 
+export const workspacesHandlers: Record<string, Handler> = {
+  "workspaces.list": async (b) => z.array(Workspace).parse(await b.client.request("GET", "/workspaces")),
+  "workspaces.create": async (b, input) =>
+    WorkspaceCreated.parse(await b.client.request("POST", "/workspaces", WorkspaceCreate.parse(input))),
+  "workspaces.rename": async (b, id, patch) =>
+    Workspace.parse(await b.client.request("PATCH", `/workspaces/${Id.parse(id)}`, WorkspacePatch.parse(patch))),
+};
+
 export const projectsHandlers: Record<string, Handler> = {
-  "projects.list": async (b) => z.array(Project).parse(await b.client.request("GET", "/projects")),
+  "projects.list": async (b, workspaceId) => {
+    const query = workspaceId === undefined ? "" : `?workspace_id=${Id.parse(workspaceId)}`;
+    return z.array(Project).parse(await b.client.request("GET", `/projects${query}`));
+  },
   "projects.create": async (b, input) =>
     Project.parse(await b.client.request("POST", "/projects", ProjectCreate.parse(input))),
   "projects.update": async (b, id, patch) =>
@@ -40,8 +55,11 @@ export const projectsHandlers: Record<string, Handler> = {
     return PackageExport.parse(await b.client.request("POST", `${path(id)}/export`, { path: target, confirmed }));
   },
   "projects.choosePackage": async () => pickFile("Choose a project package", "AIOS project package", ["aiosproj"]),
-  "projects.importPackage": async (b, file) =>
+  "projects.importPackage": async (b, file, workspaceId) =>
     PackageImport.parse(
-      await b.client.request("POST", "/projects/import", { path: z.string().min(1).max(1024).parse(file) }),
+      await b.client.request("POST", "/projects/import", {
+        path: z.string().min(1).max(1024).parse(file),
+        ...(workspaceId === undefined ? {} : { workspace_id: Id.parse(workspaceId) }),
+      }),
     ),
 };

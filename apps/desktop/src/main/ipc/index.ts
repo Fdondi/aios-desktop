@@ -5,7 +5,7 @@ import { chatHandlers, evidenceHandlers, searchHandlers } from "./chat.js";
 import { knowledgeHandlers } from "./knowledge.js";
 import { mediaHandlers } from "./media.js";
 import { modelsHandlers } from "./models.js";
-import { projectsHandlers } from "./projects.js";
+import { projectsHandlers, workspacesHandlers } from "./projects.js";
 import { resourcesHandlers } from "./resources.js";
 import { settingsHandlers } from "./settings.js";
 import { setupHandlers } from "./setup.js";
@@ -20,6 +20,7 @@ export const handlers: Record<string, Handler> = {
   ...systemHandlers,
   ...setupHandlers,
   ...settingsHandlers,
+  ...workspacesHandlers,
   ...projectsHandlers,
   ...chatHandlers,
   ...searchHandlers,

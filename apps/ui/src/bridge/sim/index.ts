@@ -32,6 +32,7 @@ import {
   SEED_INSTALLED_MODELS,
   SEED_MESSAGES,
   SEED_PROJECTS,
+  SEED_WORKSPACES,
   SEED_STREAM,
 } from "./seed";
 
@@ -59,11 +60,23 @@ const SIM_VOICE_MODEL_BYTES = 190_085_487;
 /** The speech model "downloads" in about 8 s once asked for; it is there from the start otherwise. */
 const simVoiceModel = () => {
   const elapsed = simVoice.modelAt === null ? 0 : Date.now() - simVoice.modelAt;
-  const received = simVoice.modelAt === 0 ? SIM_VOICE_MODEL_BYTES : Math.min(SIM_VOICE_MODEL_BYTES, Math.round((elapsed / 8000) * SIM_VOICE_MODEL_BYTES));
+  const received =
+    simVoice.modelAt === 0
+      ? SIM_VOICE_MODEL_BYTES
+      : Math.min(SIM_VOICE_MODEL_BYTES, Math.round((elapsed / 8000) * SIM_VOICE_MODEL_BYTES));
   const status = simVoice.modelAt === null ? "missing" : received < SIM_VOICE_MODEL_BYTES ? "downloading" : "ready";
-  return { status, received_bytes: status === "missing" ? 0 : received, total_bytes: SIM_VOICE_MODEL_BYTES, error: null } as const;
+  return {
+    status,
+    received_bytes: status === "missing" ? 0 : received,
+    total_bytes: SIM_VOICE_MODEL_BYTES,
+    error: null,
+  } as const;
 };
-const simRecording: { total: number; received: number; state: "working" | "done" | "stopped" } = { total: 0, received: 0, state: "working" };
+const simRecording: { total: number; received: number; state: "working" | "done" | "stopped" } = {
+  total: 0,
+  received: 0,
+  state: "working",
+};
 const simRecordingNow = () => ({
   recording_id: "7e".repeat(16),
   state: simRecording.state,
@@ -90,7 +103,10 @@ const toMessage = (m: Message): LiveMessage => ({
   content: m.content,
   classification_effective: m.classification_effective,
   classification_source: m.classification_source,
-  status: m.status === "complete" || m.status === "partial" || m.status === "error" || m.status === "stopped" ? m.status : "complete",
+  status:
+    m.status === "complete" || m.status === "partial" || m.status === "error" || m.status === "stopped"
+      ? m.status
+      : "complete",
   provider: m.provider,
   model_id: m.model_id,
   prompt_tokens: m.prompt_tokens,
@@ -128,6 +144,7 @@ const state = {
   backupLocation: null as string | null,
   lastBackupAt: null as string | null,
   lastBackupSize: null as number | null,
+  workspaces: SEED_WORKSPACES.map((w) => ({ ...w })),
   projects: SEED_PROJECTS.map(toProject),
   conversations: SEED_CONVERSATIONS.map(toConversation),
   messages: SEED_MESSAGES.map(toMessage),
@@ -151,7 +168,15 @@ const state = {
   } as LiveSettings,
 };
 
-function record(event_type: string, fields: { project_id?: string | null; conversation_id?: string | null; actor?: LiveEvent["actor"]; payload?: LiveEvent["payload"] } = {}): number {
+function record(
+  event_type: string,
+  fields: {
+    project_id?: string | null;
+    conversation_id?: string | null;
+    actor?: LiveEvent["actor"];
+    payload?: LiveEvent["payload"];
+  } = {},
+): number {
   const seq = (state.events.at(-1)?.seq ?? 0) + 1;
   state.events.push({
     id: seq,
@@ -179,10 +204,25 @@ function simMediaNow(item: LiveMediaItem): LiveMediaItem {
   if (item.status === "queued" || item.status === "running") {
     const elapsed = Date.now() - Date.parse(item.created_at);
     if (elapsed >= SIM_PICTURE_MS) {
-      Object.assign(item, { status: "done", progress: 1, position: null, mime: "image/png", size_bytes: 68, finished_at: now() });
-      record("media_completed", { project_id: item.project_id, actor: "app", payload: { kind: "image", status: "done", size_bytes: 68 } });
+      Object.assign(item, {
+        status: "done",
+        progress: 1,
+        position: null,
+        mime: "image/png",
+        size_bytes: 68,
+        finished_at: now(),
+      });
+      record("media_completed", {
+        project_id: item.project_id,
+        actor: "app",
+        payload: { kind: "image", status: "done", size_bytes: 68 },
+      });
     } else if (elapsed >= 1000) {
-      Object.assign(item, { status: "running", position: null, progress: Math.min(0.95, (elapsed - 1000) / (SIM_PICTURE_MS - 1000)) });
+      Object.assign(item, {
+        status: "running",
+        position: null,
+        progress: Math.min(0.95, (elapsed - 1000) / (SIM_PICTURE_MS - 1000)),
+      });
     }
   }
   return { ...item };
@@ -191,14 +231,70 @@ function simMediaNow(item: LiveMediaItem): LiveMediaItem {
 const CONVERSATION = "The conversation you are in";
 /** The same skills the backend lists (services/backend/aios_backend/apps/skills/catalogue.py). */
 const SIM_SKILLS: LiveSkillEntry[] = [
-  ["write", "Write and summarise", "Draft, rewrite and shorten. The everyday work.", "Writing", "Draft a short, friendly email to our landlord about the heating.", true],
-  ["read-documents", "Read my documents", "Answer from what is in My secure knowledge.", "Documents", "What notice period does the lease give us?", true],
-  ["minutes", "Meeting minutes", "Turn rough notes or a transcript into minutes with actions.", "Writing", "Write minutes from these notes, with an action list.", false],
-  ["spreadsheets", "Spreadsheet analyst", "Ask questions of a table and get figures back.", "Numbers", "Which supplier was cheapest over the year, and by how much?", false],
-  ["contracts", "Contract checker", "Flag unusual clauses and missing terms in an agreement.", "Documents", "Check this lease for anything unusual before I sign.", false],
-  ["translate", "Translator", "Translate between languages without going online.", "Languages", "Translate this letter into German and keep it formal.", false],
-  ["voice", "Voice notes", "Turn a recording of a meeting or a voice note into text.", "Voice", "Turn this recording of Tuesday’s call into text.", false],
-  ["charts", "Chart maker", "Turn figures into a clear chart you can paste into a report.", "Images", "Make a bar chart of monthly sales from this table.", false],
+  [
+    "write",
+    "Write and summarise",
+    "Draft, rewrite and shorten. The everyday work.",
+    "Writing",
+    "Draft a short, friendly email to our landlord about the heating.",
+    true,
+  ],
+  [
+    "read-documents",
+    "Read my documents",
+    "Answer from what is in My secure knowledge.",
+    "Documents",
+    "What notice period does the lease give us?",
+    true,
+  ],
+  [
+    "minutes",
+    "Meeting minutes",
+    "Turn rough notes or a transcript into minutes with actions.",
+    "Writing",
+    "Write minutes from these notes, with an action list.",
+    false,
+  ],
+  [
+    "spreadsheets",
+    "Spreadsheet analyst",
+    "Ask questions of a table and get figures back.",
+    "Numbers",
+    "Which supplier was cheapest over the year, and by how much?",
+    false,
+  ],
+  [
+    "contracts",
+    "Contract checker",
+    "Flag unusual clauses and missing terms in an agreement.",
+    "Documents",
+    "Check this lease for anything unusual before I sign.",
+    false,
+  ],
+  [
+    "translate",
+    "Translator",
+    "Translate between languages without going online.",
+    "Languages",
+    "Translate this letter into German and keep it formal.",
+    false,
+  ],
+  [
+    "voice",
+    "Voice notes",
+    "Turn a recording of a meeting or a voice note into text.",
+    "Voice",
+    "Turn this recording of Tuesday’s call into text.",
+    false,
+  ],
+  [
+    "charts",
+    "Chart maker",
+    "Turn figures into a clear chart you can paste into a report.",
+    "Images",
+    "Make a bar chart of monthly sales from this table.",
+    false,
+  ],
 ].map(([id, name, line, category, example, included]) => ({
   id: id as string,
   name: name as string,
@@ -213,7 +309,15 @@ const SIM_SKILLS: LiveSkillEntry[] = [
   uses: [CONVERSATION],
   example: example as string,
   included: included as boolean,
-  ...(id === "voice" ? { publisher: "Whisper community build", licence: "MIT", version: "1.9.5", size_bytes: 190_085_487, uses: ["Recordings you choose"] } : {}),
+  ...(id === "voice"
+    ? {
+        publisher: "Whisper community build",
+        licence: "MIT",
+        version: "1.9.5",
+        size_bytes: 190_085_487,
+        uses: ["Recordings you choose"],
+      }
+    : {}),
 }));
 
 const SIM_FOLDER = "Documents/Client contracts";
@@ -240,7 +344,10 @@ function simAdd(path: string, collection: string): LiveKnowledgeDoc {
     problem,
   };
   state.knowledge.push(doc);
-  record("knowledge_added", { actor: "user", payload: { documents: problem ? 0 : 1, could_not_read: problem ? 1 : 0 } });
+  record("knowledge_added", {
+    actor: "user",
+    payload: { documents: problem ? 0 : 1, could_not_read: problem ? 1 : 0 },
+  });
   return doc;
 }
 
@@ -268,7 +375,11 @@ function answer(conv: LiveConversation, prompt: string, regenerate: boolean): Li
     previous_versions: [],
     continued_from: null,
   };
-  msg.evidence_seq = record("request", { project_id: conv.project_id, conversation_id: conv.id, payload: { status: "complete", provider: conv.current_provider, ...(regenerate ? { regenerate: true } : {}) } });
+  msg.evidence_seq = record("request", {
+    project_id: conv.project_id,
+    conversation_id: conv.id,
+    payload: { status: "complete", provider: conv.current_provider, ...(regenerate ? { regenerate: true } : {}) },
+  });
   conv.last_message_preview = content.slice(0, 140);
   touch(conv);
   return msg;
@@ -286,9 +397,24 @@ function runDownload(entryId: string): void {
     d.speed_bps = 0;
     setTimeout(() => {
       const entry = SIM_CATALOGUE.find((e) => e.entry_id === entryId)!;
-      state.models.push({ id: entry.entry_id, catalogue_entry_id: entry.entry_id, name: entry.name, file_path: `%LOCALAPPDATA%\\AIOS\\models\\${entry.file_name}`, artifact_digest: entry.artifact_digest, size_bytes: entry.size_bytes, context_length: entry.context_length, licence: entry.licence, tier: entry.tier, installed_at: now(), source: "download" });
+      state.models.push({
+        id: entry.entry_id,
+        catalogue_entry_id: entry.entry_id,
+        name: entry.name,
+        file_path: `%LOCALAPPDATA%\\AIOS\\models\\${entry.file_name}`,
+        artifact_digest: entry.artifact_digest,
+        size_bytes: entry.size_bytes,
+        context_length: entry.context_length,
+        licence: entry.licence,
+        tier: entry.tier,
+        installed_at: now(),
+        source: "download",
+      });
       d.status = "done";
-      record("model_installed", { actor: "app", payload: { model_id: entry.entry_id, model_digest: entry.artifact_digest, size_bytes: entry.size_bytes } });
+      record("model_installed", {
+        actor: "app",
+        payload: { model_id: entry.entry_id, model_digest: entry.artifact_digest, size_bytes: entry.size_bytes },
+      });
     }, 2600);
   }, 250);
 }
@@ -320,7 +446,14 @@ export const simBridge: AiosBridge = {
       app_version: APP_VERSION,
       profile: "dev",
       schema_version: 4,
-      data_paths: { root: "%LOCALAPPDATA%\\AIOS", chats_db: "data\\chats.db", recovery_package: "data\\recovery.pkg", models: "models", logs: "logs", backups: "backups" },
+      data_paths: {
+        root: "%LOCALAPPDATA%\\AIOS",
+        chats_db: "data\\chats.db",
+        recovery_package: "data\\recovery.pkg",
+        models: "models",
+        logs: "logs",
+        backups: "backups",
+      },
       licences: [
         { name: "llama.cpp", role: "Runs the AI model", licence: "MIT" },
         ...SIM_CATALOGUE.map((e) => ({ name: e.name, role: "AI model", licence: e.licence })),
@@ -330,7 +463,13 @@ export const simBridge: AiosBridge = {
     }),
     supportBundle: async () => {
       await wait(900);
-      return { file_name: "AIOS diagnostic file.zip", path: "Documents\\AIOS diagnostic file.zip", size_bytes: 48_213, file_count: 3, created_at: now() };
+      return {
+        file_name: "AIOS diagnostic file.zip",
+        path: "Documents\\AIOS diagnostic file.zip",
+        size_bytes: 48_213,
+        file_count: 3,
+        created_at: now(),
+      };
     },
     openLink: async (url) => {
       window.open(url, "_blank", "noopener,noreferrer");
@@ -354,16 +493,27 @@ export const simBridge: AiosBridge = {
       last_backup_size: state.lastBackupSize,
     }),
     createStore: async () => {
-      const key = Array.from({ length: 8 }, () => Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, "X")).join("-");
+      const key = Array.from({ length: 8 }, () =>
+        Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, "X"),
+      ).join("-");
       record("recovery_key_issued", { actor: "app" });
-      return { recovery_key: key, package_id: newId(), stream_id: SEED_STREAM.stream_id, signing_key_id: SEED_STREAM.signer_key_id };
+      return {
+        recovery_key: key,
+        package_id: newId(),
+        stream_id: SEED_STREAM.stream_id,
+        signing_key_id: SEED_STREAM.signer_key_id,
+      };
     },
     createProject: async () => ({ default_project_id: SEED_DEFAULT_PROJECT_ID }),
     complete: async () => {
       state.firstRunComplete = true;
       return { default_project_id: SEED_DEFAULT_PROJECT_ID };
     },
-    chooseBackupFolder: async () => ({ path: "E:\\AIOS backups\\AIOS backup 2026-11-08", has_recovery_package: true, has_database: true }),
+    chooseBackupFolder: async () => ({
+      path: "E:\\AIOS backups\\AIOS backup 2026-11-08",
+      has_recovery_package: true,
+      has_database: true,
+    }),
     chooseBackupLocation: async () => "E:\\AIOS backups",
     setBackupLocation: async (folder) => {
       state.backupLocation = folder;
@@ -371,7 +521,9 @@ export const simBridge: AiosBridge = {
     },
     saveRecoveryKey: async () => true,
     newRecoveryKey: async () => {
-      const key = Array.from({ length: 8 }, () => Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, "X")).join("-");
+      const key = Array.from({ length: 8 }, () =>
+        Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, "X"),
+      ).join("-");
       record("recovery_package_written", { actor: "app" });
       record("recovery_key_issued", { actor: "user" });
       return { recovery_key: key, package_id: newId(), issued_at: now() };
@@ -385,7 +537,13 @@ export const simBridge: AiosBridge = {
       state.lastBackupSize = size;
       record("backup_created", { payload: { size_bytes: size, files: 3 } });
       const stamp = `${at.slice(0, 10)} ${at.slice(11, 13)}${at.slice(14, 16)}`;
-      return { path: `${state.backupLocation}\\AIOS backup ${stamp}`, size_bytes: size, files: 3, conversations: state.conversations.length, at };
+      return {
+        path: `${state.backupLocation}\\AIOS backup ${stamp}`,
+        size_bytes: size,
+        files: 3,
+        conversations: state.conversations.length,
+        at,
+      };
     },
     restore: async (input) => {
       await wait(3600);
@@ -399,9 +557,30 @@ export const simBridge: AiosBridge = {
     get: async () => ({ ...state.settings }),
     update: async (patch) => Object.assign(state.settings, patch) && { ...state.settings },
     network: async () => [
-      { id: "model-origin", host: "huggingface.co", port: 443, purpose: "AI models you install, downloaded directly from their publisher", kind: "fixed", enabled: true },
-      { id: "update-feed", host: "updates.example.eu", port: 443, purpose: "Signed update feed (at start, at most once a day)", kind: "fixed", enabled: true },
-      { id: "company-server", host: "ai.internal.example.com", port: 443, purpose: "Company AI server (configured by an operator)", kind: "configured", enabled: false },
+      {
+        id: "model-origin",
+        host: "huggingface.co",
+        port: 443,
+        purpose: "AI models you install, downloaded directly from their publisher",
+        kind: "fixed",
+        enabled: true,
+      },
+      {
+        id: "update-feed",
+        host: "updates.example.eu",
+        port: 443,
+        purpose: "Signed update feed (at start, at most once a day)",
+        kind: "fixed",
+        enabled: true,
+      },
+      {
+        id: "company-server",
+        host: "ai.internal.example.com",
+        port: 443,
+        purpose: "Company AI server (configured by an operator)",
+        kind: "configured",
+        enabled: false,
+      },
     ],
     checkForUpdates: async () => {
       await wait(1400);
@@ -414,10 +593,57 @@ export const simBridge: AiosBridge = {
     },
   },
 
-  projects: {
-    list: async () => state.projects.map((p) => ({ ...p })),
+  workspaces: {
+    list: async () => state.workspaces.map((w) => ({ ...w })),
     create: async (input) => {
-      const p: LiveProject = { id: newId(), name: input.name, classification: input.classification, classification_source: "project", derived_from_project_id: null, company_ai_enabled: false, archived: false, created_at: now(), updated_at: now() };
+      const name = input.name.trim();
+      if (state.workspaces.some((w) => w.name.toLowerCase() === name.toLowerCase()))
+        return fail("workspace_name_taken");
+      const w = { id: newId(), name, created_at: now(), updated_at: now() };
+      state.workspaces.push(w);
+      const p: LiveProject = {
+        id: newId(),
+        workspace_id: w.id,
+        name: input.first_project_name.trim(),
+        classification: input.classification ?? "restricted",
+        classification_source: "project",
+        derived_from_project_id: null,
+        company_ai_enabled: false,
+        archived: false,
+        created_at: now(),
+        updated_at: now(),
+      };
+      state.projects.unshift(p);
+      record("project_created", { project_id: p.id });
+      return { workspace: { ...w }, project: { ...p } };
+    },
+    rename: async (id, patch) => {
+      const w = state.workspaces.find((x) => x.id === id);
+      if (!w) return fail("workspace_not_found");
+      const name = patch.name.trim();
+      if (state.workspaces.some((x) => x.id !== id && x.name.toLowerCase() === name.toLowerCase()))
+        return fail("workspace_name_taken");
+      Object.assign(w, { name, updated_at: now() });
+      return { ...w };
+    },
+  },
+
+  projects: {
+    list: async (workspaceId) =>
+      state.projects.filter((p) => !workspaceId || p.workspace_id === workspaceId).map((p) => ({ ...p })),
+    create: async (input) => {
+      const p: LiveProject = {
+        id: newId(),
+        workspace_id: input.workspace_id ?? state.workspaces[0]!.id,
+        name: input.name,
+        classification: input.classification,
+        classification_source: "project",
+        derived_from_project_id: null,
+        company_ai_enabled: false,
+        archived: false,
+        created_at: now(),
+        updated_at: now(),
+      };
       state.projects.unshift(p);
       record("project_created", { project_id: p.id });
       return { ...p };
@@ -435,7 +661,16 @@ export const simBridge: AiosBridge = {
       const p = project(id);
       const order = { restricted: 0, internal: 1, public: 2 };
       if (order[to] > order[p.classification]) {
-        const copy: LiveProject = { ...p, id: newId(), name: `${p.name} (${to[0]!.toUpperCase()}${to.slice(1)} copy)`, classification: to, classification_source: "review", derived_from_project_id: p.id, created_at: now(), updated_at: now() };
+        const copy: LiveProject = {
+          ...p,
+          id: newId(),
+          name: `${p.name} (${to[0]!.toUpperCase()}${to.slice(1)} copy)`,
+          classification: to,
+          classification_source: "review",
+          derived_from_project_id: p.id,
+          created_at: now(),
+          updated_at: now(),
+        };
         state.projects.unshift(copy);
         record("project_reclassified", { project_id: copy.id, payload: { to_class: to, reviewed_copy: true } });
         return { project: { ...copy }, reviewed_copy: true };
@@ -449,15 +684,45 @@ export const simBridge: AiosBridge = {
       project(id);
       await wait(1200);
       const seq = record("project_exported", { project_id: id });
-      return { file_name: input.file_name, path: `Documents\\${input.file_name}`, size_bytes: 86 * 1024, checksum: "9f2d7c1e4b6a8d0f3e5c7a9b1d3f5e7c9a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f", package_id: newId(), evidence_seq: seq };
+      return {
+        file_name: input.file_name,
+        path: `Documents\\${input.file_name}`,
+        size_bytes: 86 * 1024,
+        checksum: "9f2d7c1e4b6a8d0f3e5c7a9b1d3f5e7c9a1b3d5f7e9c1a3b5d7f9e1c3a5b7d9f",
+        package_id: newId(),
+        evidence_seq: seq,
+      };
     },
-    choosePackage: async () => ({ path: "Documents\\supplier-faq.aiosproj", file_name: "supplier-faq.aiosproj", size_bytes: 86 * 1024 }),
-    importPackage: async () => {
+    choosePackage: async () => ({
+      path: "Documents\\supplier-faq.aiosproj",
+      file_name: "supplier-faq.aiosproj",
+      size_bytes: 86 * 1024,
+    }),
+    importPackage: async (_path, workspaceId) => {
       await wait(1400);
-      const p: LiveProject = { id: newId(), name: "Supplier FAQ", classification: "internal", classification_source: "import", derived_from_project_id: null, company_ai_enabled: false, archived: false, created_at: now(), updated_at: now() };
+      const p: LiveProject = {
+        id: newId(),
+        workspace_id: workspaceId ?? state.workspaces[0]!.id,
+        name: "Supplier FAQ",
+        classification: "internal",
+        classification_source: "import",
+        derived_from_project_id: null,
+        company_ai_enabled: false,
+        archived: false,
+        created_at: now(),
+        updated_at: now(),
+      };
       state.projects.unshift(p);
       record("project_imported", { project_id: p.id });
-      return { project_id: p.id, project_name: p.name, conversations: 0, messages: 0, summaries: 0, warnings: [], remapped: true };
+      return {
+        project_id: p.id,
+        project_name: p.name,
+        conversations: 0,
+        messages: 0,
+        summaries: 0,
+        warnings: [],
+        remapped: true,
+      };
     },
   },
 
@@ -465,7 +730,21 @@ export const simBridge: AiosBridge = {
     list: async (projectId) => state.conversations.filter((c) => c.project_id === projectId).map((c) => ({ ...c })),
     create: async (projectId, title) => {
       const p = project(projectId);
-      const c: LiveConversation = { id: newId(), project_id: p.id, title: title ?? "New conversation", classification_effective: p.classification, classification_source: "project", provider_mode: "local", current_provider: "local", model_id: state.settings.default_model_id, archived: false, created_at: now(), updated_at: now(), last_message_preview: null, moves: [] };
+      const c: LiveConversation = {
+        id: newId(),
+        project_id: p.id,
+        title: title ?? "New conversation",
+        classification_effective: p.classification,
+        classification_source: "project",
+        provider_mode: "local",
+        current_provider: "local",
+        model_id: state.settings.default_model_id,
+        archived: false,
+        created_at: now(),
+        updated_at: now(),
+        last_message_preview: null,
+        moves: [],
+      };
       state.conversations.push(c);
       record("conversation_created", { project_id: p.id, conversation_id: c.id });
       return { ...c };
@@ -487,7 +766,13 @@ export const simBridge: AiosBridge = {
         fail("message_too_large");
       }
       if (!state.models.length) fail("no_model");
-      const user: LiveMessage = { ...answer(c, text, false), id: newId(), role: "user", content: text, completion_tokens: 0 };
+      const user: LiveMessage = {
+        ...answer(c, text, false),
+        id: newId(),
+        role: "user",
+        content: text,
+        completion_tokens: 0,
+      };
       state.messages.push(user);
       await wait(900); // an answer takes a moment
       const reply = answer(c, text, false);
@@ -502,7 +787,11 @@ export const simBridge: AiosBridge = {
       if (!last || last.role !== "assistant" || !prompt) fail("nothing_to_regenerate");
       await wait(900);
       const reply = answer(c, prompt!.content, true);
-      Object.assign(last!, { content: reply.content, previous_versions: [...last!.previous_versions, last!.content], created_at: reply.created_at });
+      Object.assign(last!, {
+        content: reply.content,
+        previous_versions: [...last!.previous_versions, last!.content],
+        created_at: reply.created_at,
+      });
       return { user: null, assistant: { ...last! } };
     },
     providers: async () => ({ local_ready: state.models.length > 0, company_enabled: false }),
@@ -522,7 +811,9 @@ export const simBridge: AiosBridge = {
   skills: {
     // Voice notes can be added once the speech model is on this computer, as in the backend.
     list: async () => ({
-      catalogue: SIM_SKILLS.map((e) => (e.id === "voice" ? { ...e, available: simVoiceModel().status === "ready" } : e)),
+      catalogue: SIM_SKILLS.map((e) =>
+        e.id === "voice" ? { ...e, available: simVoiceModel().status === "ready" } : e,
+      ),
       installed: state.skills,
     }),
     install: async (id) => {
@@ -578,34 +869,74 @@ export const simBridge: AiosBridge = {
   },
 
   search: {
-    query: async (q) => {
+    query: async (q, workspaceId) => {
       const needle = q.trim().toLowerCase();
       if (needle.length < 2) return [];
+      const inWorkspace = (conversationId: string) => {
+        if (!workspaceId) return true;
+        const c = state.conversations.find((x) => x.id === conversationId);
+        return state.projects.some((p) => p.id === c?.project_id && p.workspace_id === workspaceId);
+      };
       return state.messages
-        .filter((m) => m.content.toLowerCase().includes(needle))
+        .filter((m) => m.content.toLowerCase().includes(needle) && inWorkspace(m.conversation_id))
         .map((m) => {
           const c = state.conversations.find((x) => x.id === m.conversation_id);
           const at = m.content.toLowerCase().indexOf(needle);
-          return { message_id: m.id, conversation_id: m.conversation_id, project_id: c?.project_id ?? "", snippet: m.content.slice(Math.max(0, at - 60), at + needle.length + 80), created_at: m.created_at, role: m.role };
+          return {
+            message_id: m.id,
+            conversation_id: m.conversation_id,
+            project_id: c?.project_id ?? "",
+            snippet: m.content.slice(Math.max(0, at - 60), at + needle.length + 80),
+            created_at: m.created_at,
+            role: m.role,
+          };
         })
         .reverse();
     },
   },
 
   evidence: {
-    list: async (projectId) => state.events.filter((e) => !projectId || e.project_id === projectId).map((e) => ({ ...e })),
+    list: async (projectId) =>
+      state.events.filter((e) => !projectId || e.project_id === projectId).map((e) => ({ ...e })),
     status: async () => ({ writer: "ok", pending: 0 }),
     checkpoints: async () => SEED_CHECKPOINTS.map((c) => ({ ...c })),
-    stream: async () => ({ stream_id: SEED_STREAM.stream_id, device_id: SEED_STREAM.device_id, epoch: SEED_STREAM.epoch, signer_key_id: SEED_STREAM.signer_key_id, prior_tip_hash: SEED_STREAM.prior_tip_hash ?? null, created_at: SEED_STREAM.created_at }),
+    stream: async () => ({
+      stream_id: SEED_STREAM.stream_id,
+      device_id: SEED_STREAM.device_id,
+      epoch: SEED_STREAM.epoch,
+      signer_key_id: SEED_STREAM.signer_key_id,
+      prior_tip_hash: SEED_STREAM.prior_tip_hash ?? null,
+      created_at: SEED_STREAM.created_at,
+    }),
     export: async (input) => {
       await wait(1600);
-      const seqs = state.events.filter((e) => input.scope !== "project" || e.project_id === input.project_id).map((e) => e.seq ?? 0);
-      return { file_name: "AIOS activity record.zip", path: "Documents\\AIOS activity record.zip", size_bytes: 24_576, stream_id: SEED_STREAM.stream_id, epoch_range: [1, 1], first_seq: Math.min(...seqs, 1), last_seq: Math.max(...seqs, 1), expected_tip: "4c1f6a9e2b7d3e8f0a5c6b1d9e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f", signer_key_ids: [SEED_STREAM.signer_key_id], checkpoint_ids: [], custody: "self-custodied Local, no anchor", exported_at: now(), scope: input.scope };
+      const seqs = state.events
+        .filter((e) => input.scope !== "project" || e.project_id === input.project_id)
+        .map((e) => e.seq ?? 0);
+      return {
+        file_name: "AIOS activity record.zip",
+        path: "Documents\\AIOS activity record.zip",
+        size_bytes: 24_576,
+        stream_id: SEED_STREAM.stream_id,
+        epoch_range: [1, 1],
+        first_seq: Math.min(...seqs, 1),
+        last_seq: Math.max(...seqs, 1),
+        expected_tip: "4c1f6a9e2b7d3e8f0a5c6b1d9e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f",
+        signer_key_ids: [SEED_STREAM.signer_key_id],
+        checkpoint_ids: [],
+        custody: "self-custodied Local, no anchor",
+        exported_at: now(),
+        scope: input.scope,
+      };
     },
   },
 
   models: {
-    catalogue: async () => ({ version: CATALOGUE_VERSION, signed: false, entries: SIM_CATALOGUE.map(toCatalogueEntry) }),
+    catalogue: async () => ({
+      version: CATALOGUE_VERSION,
+      signed: false,
+      entries: SIM_CATALOGUE.map(toCatalogueEntry),
+    }),
     installed: async () => state.models.map((m) => ({ ...m })),
     chooseFile: async () => null,
     importFile: async () => fail("file_not_readable"),
@@ -614,7 +945,15 @@ export const simBridge: AiosBridge = {
     download: async (entryId) => {
       const entry = SIM_CATALOGUE.find((e) => e.entry_id === entryId) ?? fail("catalogue_entry_not_found");
       if (state.models.some((m) => m.id === entryId)) fail("model_installed");
-      state.downloads.set(entryId, { entry_id: entryId, status: "downloading", received_bytes: 0, total_bytes: entry.size_bytes, speed_bps: 105_000_000, error: null, started_at: now() });
+      state.downloads.set(entryId, {
+        entry_id: entryId,
+        status: "downloading",
+        received_bytes: 0,
+        total_bytes: entry.size_bytes,
+        speed_bps: 105_000_000,
+        error: null,
+        started_at: now(),
+      });
       runDownload(entryId);
     },
     downloads: async () => {
@@ -642,12 +981,34 @@ export const simBridge: AiosBridge = {
       if (state.settings.default_model_id === id) state.settings.default_model_id = state.models[0]?.id ?? null;
       record("model_deleted", { actor: "user", payload: { model_id: m.id, model_digest: m.artifact_digest } });
     },
-    hardware: async () => ({ ...SIM_HARDWARE, gpu: SIM_HARDWARE.gpu ?? null, recommended_entry_id: SIM_HARDWARE.recommended_entry_id ?? null, checked_at: now(), benchmark: SIM_HARDWARE.benchmark ?? null }),
-    engine: async () => ({ state: state.models.length ? "not_started" : "no_model", installed: state.models.length, build: null, loaded_model_id: null }),
-    startEngine: async (modelId) => ({ state: "ready", installed: state.models.length, build: "vulkan", loaded_model_id: modelId }),
+    hardware: async () => ({
+      ...SIM_HARDWARE,
+      gpu: SIM_HARDWARE.gpu ?? null,
+      recommended_entry_id: SIM_HARDWARE.recommended_entry_id ?? null,
+      checked_at: now(),
+      benchmark: SIM_HARDWARE.benchmark ?? null,
+    }),
+    engine: async () => ({
+      state: state.models.length ? "not_started" : "no_model",
+      installed: state.models.length,
+      build: null,
+      loaded_model_id: null,
+    }),
+    startEngine: async (modelId) => ({
+      state: "ready",
+      installed: state.models.length,
+      build: "vulkan",
+      loaded_model_id: modelId,
+    }),
     benchmark: async () => {
       await wait(2600);
-      const run = { model_id: state.settings.default_model_id ?? "", engine: "vulkan" as const, tokens_per_second: 36 + Math.random(), time_to_first_token_ms: 450, run_at: now() };
+      const run = {
+        model_id: state.settings.default_model_id ?? "",
+        engine: "vulkan" as const,
+        tokens_per_second: 36 + Math.random(),
+        time_to_first_token_ms: 450,
+        run_at: now(),
+      };
       SIM_HARDWARE.benchmark = run;
       return run;
     },
@@ -741,7 +1102,10 @@ export const simBridge: AiosBridge = {
         finished_at: null,
       };
       simMedia.unshift(item);
-      record("media_requested", { project_id: projectId, payload: { kind: "image", model: input.model, width: input.width, height: input.height } });
+      record("media_requested", {
+        project_id: projectId,
+        payload: { kind: "image", model: input.model, width: input.width, height: input.height },
+      });
       return { ...item };
     },
     get: async (id) => simMediaNow(simMediaItem(id)),
@@ -752,7 +1116,8 @@ export const simBridge: AiosBridge = {
     },
     cancel: async (id) => {
       const item = simMediaItem(id);
-      if (item.status === "queued" || item.status === "running") Object.assign(item, { status: "cancelled", finished_at: now() });
+      if (item.status === "queued" || item.status === "running")
+        Object.assign(item, { status: "cancelled", finished_at: now() });
       return { ...item };
     },
     save: async (id) => {
