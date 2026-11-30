@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { FilePlus2, FolderOpen } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -37,6 +37,14 @@ export function KnowledgeView() {
 
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<LibraryFilter>('all')
+  // While the local model is still reading a document in full (in the background), look again
+  // every 20 seconds so its progress shows.
+  const reading = knowledge.some((d) => d.status === 'ready' && !d.read_in_full && (d.parts ?? 0) > 1)
+  useEffect(() => {
+    if (!reading) return
+    const timer = window.setInterval(() => void api.knowledge.refresh(), 20_000)
+    return () => window.clearInterval(timer)
+  }, [reading])
   const [original, setOriginal] = useState<{ doc: KnowledgeDoc; open: boolean } | null>(null)
   const [removal, setRemoval] = useState<{ doc: KnowledgeDoc; open: boolean } | null>(null)
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(NONE)
