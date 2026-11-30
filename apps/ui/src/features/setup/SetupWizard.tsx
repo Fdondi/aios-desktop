@@ -71,7 +71,8 @@ export function SetupWizard() {
   const hw = useStore((s) => s.hardware)
   const version = useStore((s) => s.settings.app_version)
   const packaged = usePackagedTier(hw)
-  const recommended = packaged ?? usableTier(useStore(selectRecommendedTier), hw)
+  const fromHardware = useStore(selectRecommendedTier) // a hook: called on every render, never behind ??
+  const recommended = packaged ?? usableTier(fromHardware, hw)
   const [start] = useState(readStart)
   const [index, setIndex] = useState(start.index)
   const [moved, setMoved] = useState(false)
