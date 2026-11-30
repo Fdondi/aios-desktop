@@ -26,6 +26,7 @@ from tests.test_setup import first_run
 from aios_backend.__main__ import bind_loopback
 from aios_backend.apps.models.models import InstalledModel
 from aios_backend.config import Settings
+from aios_backend.engine import client as engine_client
 from aios_backend.gateway.app import create_gateway_app
 from aios_backend.main import create_app
 from aios_backend.providers import ProviderRouter
@@ -124,17 +125,29 @@ def through_the_gateway(c: TestClient) -> Iterator[None]:
 
 
 @pytest.mark.parametrize("path", ["direct", "gateway"])
-def test_g02_stop_halts_the_real_engine_and_it_keeps_answering(real: TestClient, path: str) -> None:
+def test_g02_stop_halts_the_real_engine_and_it_keeps_answering(
+    real: TestClient, path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Stop mid-answer: the engine stops working on it at once (its CPU time stops growing; an
     answer still being written would keep at least one core busy), the words so far are kept,
     and the same engine process answers the next question."""
     with through_the_gateway(real) if path == "gateway" else nullcontext():
-        _stop_and_ask_again(real)
+        _stop_and_ask_again(real, monkeypatch)
 
 
-def _stop_and_ask_again(real: TestClient) -> None:
+def _stop_and_ask_again(real: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     conv = _conversation(real)
     sent: dict[str, Any] = {}
+    # A small model writes a whole answer in a blink. The engine ignores its end-of-answer token
+    # for this request, so the answer is still being written when Stop arrives.
+    body = engine_client._body
+    with monkeypatch.context() as m:
+        m.setattr(engine_client, "_body", lambda *a: {**body(*a), "ignore_eos": True})
+        _stop(real, conv, sent)
+    _check_stopped_and_ask_again(real, conv)
+
+
+def _stop(real: TestClient, conv: str, sent: dict[str, Any]) -> None:
     long = "Count from 1 to 1000, one number per line."
     worker = threading.Thread(
         target=lambda: sent.update(
@@ -153,6 +166,8 @@ def _stop_and_ask_again(real: TestClient) -> None:
     assert stopped.status_code == 200, stopped.text
     assert stopped.json()["status"] == "stopped" and stopped.json()["content"].strip()
 
+
+def _check_stopped_and_ask_again(real: TestClient, conv: str) -> None:
     engine = real.app.state.engine._engine  # type: ignore[attr-defined]
     proc = psutil.Process(engine.process.pid)
     time.sleep(0.5)  # a token or two on the slowest machine
