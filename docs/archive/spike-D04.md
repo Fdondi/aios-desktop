@@ -54,6 +54,7 @@ Use `resources\llama\vulkan` on the GPU machine. Targets: MVP 10.2 (small tier, 
 | --- | --- | --- | --- | --- | --- | --- |
 | 8 GB, CPU only (fleet) | cpu | | | | | pending |
 | 16 GB, NVIDIA (fleet) | vulkan | | | | | pending |
+| *Reference:* same VM, offline install, MiniCPM5-2B, chat screen, stopwatch (2026-12-01; [note](notes/2026-12-01-offline-install-and-first-words.md)) | cpu | 2–3 s with the first question | under 1 s | — | — | yes |
 | *Reference:* clean Win 11 VM, 8 GB, **4 cores** of an i9-12900H, installed app, spike screen (2026-11-06) | cpu | ~8 s (first question) | 0.25 s | 12.1–12.4 | ~9 | yes |
 | *Superseded:* same VM, Windows using **1 core** (2026-11-05, see below) | cpu | ~65 s (first question) | 1.5 s | 5.3 | ~4 | first words yes; speed under 5 words/s |
 | *Reference:* dev laptop i9-12900H, Linux, `engine_bench.py` | cpu | 3.6 s | 0.42 s | 12.2 | ~9 | yes |

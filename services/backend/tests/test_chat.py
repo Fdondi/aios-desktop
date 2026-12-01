@@ -58,6 +58,29 @@ def test_history_is_sent_as_context(chat: TestClient, answers: FakeAnswers) -> N
     ]
 
 
+def test_i04_a_model_change_answers_the_next_message_and_shows_on_it(
+    chat: TestClient, answers: FakeAnswers
+) -> None:
+    """MVP 4.3 step 3: after the conversation's model is changed, the next request goes to the new
+    model and its answer carries the new model's id, which the answer badge shows. Earlier
+    answers keep the model that wrote them."""
+    _, conv = setup_conversation(chat)
+    chat.patch(f"/conversations/{conv['id']}", json={"model_id": "first-model"})
+    before = chat.post(f"/conversations/{conv['id']}/messages", json={"text": "one"}).json()
+    changed = chat.patch(f"/conversations/{conv['id']}", json={"model_id": "second-model"})
+    assert changed.status_code == 200 and changed.json()["model_id"] == "second-model"
+
+    after = chat.post(f"/conversations/{conv['id']}/messages", json={"text": "two"}).json()
+    assert answers.calls[-1]["model_id"] == "second-model"
+    assert after["assistant"]["model_id"] == "second-model"
+    stored = chat.get(f"/conversations/{conv['id']}/messages").json()
+    assert [m["model_id"] for m in stored if m["role"] == "assistant"] == [
+        before["assistant"]["model_id"],
+        "second-model",
+    ]
+    assert before["assistant"]["model_id"] == "first-model"
+
+
 def test_commitments_bind_content_without_revealing_it(chat: TestClient, db: Database) -> None:
     _, conv = setup_conversation(chat)
     out = chat.post(f"/conversations/{conv['id']}/messages", json={"text": "secret text"}).json()

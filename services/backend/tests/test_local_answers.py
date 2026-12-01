@@ -1,6 +1,7 @@
 """G-02 / AC-04 / AC-07: chat answers come from the local engine, with thinking text removed."""
 
 import asyncio
+import dataclasses
 import json
 import threading
 from collections.abc import Iterator
@@ -8,12 +9,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
+from tests.engine_support import client as backend_client
+from tests.engine_support import install_test_model
+from tests.test_setup import first_run
 
 from aios_backend.components import Components
+from aios_backend.config import Settings
 from aios_backend.engine import EngineManager
 from aios_backend.engine.client import ThinkFilter, benchmark, count_tokens, stream_chat
 from aios_backend.engine.launcher import Engine
 from aios_backend.local import SYSTEM_PROMPT, LocalModels
+from aios_backend.main import create_app
+from aios_common.canonical import jcs
+from db.session import Database
 
 PIECES = ["<thi", "nk>planning the answer</th", "ink>Hello", " there", "!"]
 
@@ -318,3 +327,61 @@ def test_g04_local_models_count_only_with_the_model_loaded(
     assert asyncio.run(run()) == (None, 3, None)
     assert started == [model_file]  # only the explicit ensure started it
     assert manager._leases == 0  # type: ignore[attr-defined]
+
+
+# ------------------------------------------------------------------ what the engine is sent
+@pytest.fixture
+def local_chat(
+    engine_port: int, settings: Settings, db: Database, tmp_path: Path
+) -> Iterator[TestClient]:
+    """Chat as backend.exe answers it (local model module, process manager), with the fake
+    llama-server above in place of the real one, so its requests can be inspected."""
+    model_file = tmp_path / "tiny.gguf"
+    model_file.write_bytes(b"GGUF")
+    install_test_model(db, model_file, "tiny")
+    app = create_app(dataclasses.replace(settings, engine_root=tmp_path / "llama"), db, local=True)
+    app.state.engine._start_fn = lambda root, model, temp, job, build: fake_engine(
+        engine_port, model
+    )
+    app.state.engine._probe_fn = lambda *_: []
+    with backend_client(app) as c:
+        first_run(c)
+        yield c
+
+
+def _sent_to_engine() -> list[list[dict[str, str]]]:
+    """The messages of every chat request the engine received, oldest first."""
+    return [r["messages"] for r in FakeEngine.requests if r.get("stream") is True]  # type: ignore[misc]
+
+
+def _new_conversation(c: TestClient) -> str:
+    project = c.post("/projects", json={"name": "P", "classification": "internal"}).json()
+    return str(c.post(f"/projects/{project['id']}/conversations", json={}).json()["id"])
+
+
+def test_ac_07_no_reasoning_text_reaches_the_engine(local_chat: TestClient) -> None:
+    """Request inspection: the engine thinks ("<think>...</think>" and reasoning_content) in
+    every answer, and none of it is in what the next request sends."""
+    conv = _new_conversation(local_chat)
+    for text in ("First question", "Second question", "Third question"):
+        sent = local_chat.post(f"/conversations/{conv}/messages", json={"text": text})
+        assert sent.json()["assistant"]["content"] == "Hello there!"
+    requests = _sent_to_engine()
+    assert len(requests) == 3
+    assert [m["content"] for m in requests[-1] if m["role"] == "assistant"] == ["Hello there!"] * 2
+    for messages in requests:
+        for m in messages:
+            assert "think" not in m["content"] and "planning" not in m["content"]
+            assert "hidden" not in m["content"]
+
+
+def test_g04_the_same_conversation_sends_the_same_bytes(local_chat: TestClient) -> None:
+    """Regenerating an answer rebuilds its context from the database: byte for byte what the
+    first answer was sent, so the input commitment covers what the model saw (G-03)."""
+    conv = _new_conversation(local_chat)
+    for text in ("First question", "Second question"):
+        local_chat.post(f"/conversations/{conv}/messages", json={"text": text})
+    for _ in range(2):
+        assert local_chat.post(f"/conversations/{conv}/regenerate").status_code in (200, 201)
+    second, again, third = (jcs({"messages": m}) for m in _sent_to_engine()[1:])
+    assert second == again == third
