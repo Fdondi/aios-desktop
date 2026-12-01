@@ -37,8 +37,13 @@ const bridge: AiosBridge = {
     checkForUpdates: () => invoke("settings.checkForUpdates"),
     checkCatalogue: () => invoke("settings.checkCatalogue"),
   },
+  workspaces: {
+    list: () => invoke("workspaces.list"),
+    create: (input) => invoke("workspaces.create", input),
+    rename: (id, patch) => invoke("workspaces.rename", id, patch),
+  },
   projects: {
-    list: () => invoke("projects.list"),
+    list: (workspaceId) => invoke("projects.list", workspaceId),
     create: (input) => invoke("projects.create", input),
     update: (id, patch) => invoke("projects.update", id, patch),
     remove: (id) => invoke("projects.remove", id),
@@ -46,7 +51,7 @@ const bridge: AiosBridge = {
     setCompanyAi: (id, enabled, confirmed) => invoke("projects.setCompanyAi", id, enabled, confirmed),
     exportPackage: (id, input) => invoke("projects.exportPackage", id, input),
     choosePackage: () => invoke("projects.choosePackage"),
-    importPackage: (path) => invoke("projects.importPackage", path),
+    importPackage: (path, workspaceId) => invoke("projects.importPackage", path, workspaceId),
   },
   conversations: {
     list: (projectId) => invoke("conversations.list", projectId),
@@ -64,7 +69,7 @@ const bridge: AiosBridge = {
     providers: () => invoke("conversations.providers"),
   },
   search: {
-    query: (q) => invoke("search.query", q),
+    query: (q, workspaceId) => invoke("search.query", q, workspaceId),
   },
   resources: {
     list: () => invoke("resources.list"),

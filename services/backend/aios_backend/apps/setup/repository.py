@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from aios_backend.apps.setup.models import SINGLE_ROW, SetupState, StoreIdentity
 from db import outbox
 from db.base import utcnow
-from db.models import Conversation, Project
+from db.models import Conversation, Project, Workspace
 from db.sqlcipher import create_sqlcipher_engine
 
 record_event = outbox.record
@@ -91,6 +91,11 @@ def mark_restored(session: Session) -> None:
 
 def first_project(session: Session) -> Project | None:
     return session.scalars(select(Project).order_by(Project.created_at).limit(1)).first()
+
+
+def first_workspace(session: Session) -> Workspace | None:
+    stmt = select(Workspace).order_by(Workspace.created_at, Workspace.id).limit(1)
+    return session.scalars(stmt).first()
 
 
 def project_count(session: Session) -> int:

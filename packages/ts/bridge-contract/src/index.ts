@@ -338,8 +338,31 @@ export const ClassificationSource = z.enum(["project", "import", "review"]);
 export const Provider = z.enum(["local", "company", "resource"]);
 export type Provider = z.infer<typeof Provider>;
 
+/** A set of projects the menu switches between; nothing in one shows in another. */
+export const Workspace = z.object({
+  id: z.string(),
+  name: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type Workspace = z.infer<typeof Workspace>;
+
+/** A workspace is made together with its first project, so it is never empty. */
+export const WorkspaceCreate = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    first_project_name: z.string().trim().min(1).max(200),
+    classification: Classification.optional(),
+  })
+  .strict();
+export type WorkspaceCreate = z.infer<typeof WorkspaceCreate>;
+
+export const WorkspacePatch = z.object({ name: z.string().trim().min(1).max(200) }).strict();
+export type WorkspacePatch = z.infer<typeof WorkspacePatch>;
+
 export const Project = z.object({
   id: z.string(),
+  workspace_id: z.string(),
   name: z.string(),
   classification: Classification,
   classification_source: ClassificationSource,
@@ -351,7 +374,10 @@ export const Project = z.object({
 });
 export type Project = z.infer<typeof Project>;
 
-export const ProjectCreate = z.object({ name: z.string().min(1).max(200), classification: Classification }).strict();
+/** ``workspace_id``: the workspace it goes into (the app always gives the current one). */
+export const ProjectCreate = z
+  .object({ name: z.string().min(1).max(200), classification: Classification, workspace_id: Id.optional() })
+  .strict();
 export type ProjectCreate = z.infer<typeof ProjectCreate>;
 
 export const ProjectPatch = z
@@ -359,6 +385,9 @@ export const ProjectPatch = z
   .partial()
   .strict();
 export type ProjectPatch = z.infer<typeof ProjectPatch>;
+
+export const WorkspaceCreated = z.object({ workspace: Workspace, project: Project });
+export type WorkspaceCreated = z.infer<typeof WorkspaceCreated>;
 
 export const Reclassified = z.object({ project: Project, reviewed_copy: z.boolean() });
 export type Reclassified = z.infer<typeof Reclassified>;
@@ -590,7 +619,11 @@ export const InstalledModel = z.object({
 export type InstalledModel = z.infer<typeof InstalledModel>;
 
 /** A model file that came with the installer (offline package), not yet checked. */
-export const PackageFile = z.object({ file_name: z.string(), size_bytes: z.number().int(), entry_id: z.string().nullable() });
+export const PackageFile = z.object({
+  file_name: z.string(),
+  size_bytes: z.number().int(),
+  entry_id: z.string().nullable(),
+});
 export type PackageFile = z.infer<typeof PackageFile>;
 /** A file name in the offline package folder: no folders, a .gguf file. */
 export const PackageFileName = z.string().regex(/^[^\\/:*?"<>|]{1,250}\.gguf$/i);
@@ -639,16 +672,7 @@ export const Hardware = z.object({
 export type Hardware = z.infer<typeof Hardware>;
 
 export const EngineStatus = z.object({
-  state: z.enum([
-    "not_built",
-    "no_model",
-    "not_started",
-    "loading",
-    "ready",
-    "generating",
-    "idle_unloaded",
-    "failed",
-  ]),
+  state: z.enum(["not_built", "no_model", "not_started", "loading", "ready", "generating", "idle_unloaded", "failed"]),
   installed: z.number().int(),
   build: z.enum(["cpu", "vulkan"]).nullable().optional(),
   loaded_model_id: z.string().nullable().optional(),
@@ -850,8 +874,15 @@ export interface AiosBridge {
     /** Asks the model mirror which catalogue it offers (a manual check). */
     checkCatalogue(): Promise<CatalogueCheck>;
   };
+  workspaces: {
+    /** Oldest first. */
+    list(): Promise<Workspace[]>;
+    create(input: WorkspaceCreate): Promise<WorkspaceCreated>;
+    rename(id: string, patch: WorkspacePatch): Promise<Workspace>;
+  };
   projects: {
-    list(): Promise<Project[]>;
+    /** ``workspaceId``: only that workspace's projects (the app always gives the current one). */
+    list(workspaceId?: string): Promise<Project[]>;
     create(input: ProjectCreate): Promise<Project>;
     update(id: string, patch: ProjectPatch): Promise<Project>;
     remove(id: string): Promise<void>;
@@ -861,7 +892,8 @@ export interface AiosBridge {
     exportPackage(id: string, input: ExportPackageInput): Promise<PackageExport | null>;
     /** System open dialog for a .aiosproj file; null when cancelled. */
     choosePackage(): Promise<PickedFile | null>;
-    importPackage(path: string): Promise<PackageImport>;
+    /** ``workspaceId``: the workspace the project goes into. */
+    importPackage(path: string, workspaceId?: string): Promise<PackageImport>;
   };
   conversations: {
     list(projectId: string): Promise<Conversation[]>;
@@ -870,7 +902,13 @@ export interface AiosBridge {
     remove(id: string): Promise<void>;
     /** ``resourceId``: which linked resource (Resources page id) when ``to`` is "resource";
      * ``modelId``: which of its models (default: its first). */
-    setProvider(id: string, to: Provider, confirmed: boolean, resourceId?: string, modelId?: string): Promise<Conversation>;
+    setProvider(
+      id: string,
+      to: Provider,
+      confirmed: boolean,
+      resourceId?: string,
+      modelId?: string,
+    ): Promise<Conversation>;
     messages(id: string): Promise<Message[]>;
     /** `knowledgeIds`: documents from My secure knowledge whose text goes with the question. */
     /** ``allowed``: the person pressed "Allow once" (a linked resource asks every time). */
@@ -886,7 +924,8 @@ export interface AiosBridge {
     providers(): Promise<ProvidersStatus>;
   };
   search: {
-    query(q: string): Promise<SearchHit[]>;
+    /** ``workspaceId``: only that workspace's conversations. */
+    query(q: string, workspaceId?: string): Promise<SearchHit[]>;
   };
   /** Add skills to my AI. */
   /** Add resources to my AI: cloud AI models linked with their own API key. */

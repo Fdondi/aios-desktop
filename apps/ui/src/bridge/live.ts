@@ -55,7 +55,8 @@ const MESSAGES: Record<string, string> = {
   skill_needs_voice_model: "This skill needs the speech model. Download it in Settings, Voice, then add the skill.",
   skill_included: "That skill comes with AIOS and is always there.",
   not_a_skill_file: "That is not a skill file. A skill file ends .aios-skill.",
-  skill_file_invalid: "AIOS could not read that skill file. It needs a name, a line saying what it does and an instruction.",
+  skill_file_invalid:
+    "AIOS could not read that skill file. It needs a name, a line saying what it does and an instruction.",
   too_many_files: "That folder has more than 500 files. Choose a smaller folder, or add the files you need.",
   document_not_found: "A document you chose is no longer in My secure knowledge. Choose it again.",
   log_folder_missing: "There is no log folder yet, so there is nothing to put in a diagnostic file.",
@@ -74,6 +75,9 @@ const MESSAGES: Record<string, string> = {
   restore_failed: "Restoring failed and everything was put back as it was.",
   invalid_request: "The request was not valid.",
   project_not_found: "That project no longer exists.",
+  workspace_not_found: "That workspace no longer exists.",
+  workspace_name_taken: "A workspace with that name already exists. Choose another name.",
+  name_required: "Give it a name first.",
   conversation_not_found: "That conversation no longer exists.",
   model_not_found: "That AI model is not installed.",
   catalogue_entry_not_found: "That AI model is not in the list.",
@@ -83,9 +87,12 @@ const MESSAGES: Record<string, string> = {
   model_missing: "No installed AI model can answer. Add one in AI models.",
   company_unreachable: "The company server can't be reached.",
   allow_once_required: "Nothing was sent. AIOS asks before each message goes to a linked AI model.",
-  resource_not_linked: "This AI model is not linked any more. Link it again on Add resources to my AI, or move the conversation back to this computer.",
-  resource_unreachable: "The linked AI model can't be reached. Check the internet connection, or move the conversation back to this computer.",
-  resource_key_missing: "No key is set up for this AI model on this computer. Ask your administrator, or copy your own API key and press Link again.",
+  resource_not_linked:
+    "This AI model is not linked any more. Link it again on Add resources to my AI, or move the conversation back to this computer.",
+  resource_unreachable:
+    "The linked AI model can't be reached. Check the internet connection, or move the conversation back to this computer.",
+  resource_key_missing:
+    "No key is set up for this AI model on this computer. Ask your administrator, or copy your own API key and press Link again.",
   resource_key_invalid: "That doesn't look like an API key. Copy the whole key and try again.",
   resource_key_rejected: "The provider refused this API key. Copy the current key from your account and try again.",
   resource_model_not_listed: "This API key doesn't give access to the AI model. Check your account with the provider.",
@@ -104,7 +111,8 @@ const MESSAGES: Record<string, string> = {
   no_backup_location: "Choose where backups go first.",
   backup_location_unavailable:
     "The backup folder can't be reached. Plug in the drive, or choose another folder. Nothing was changed.",
-  backup_failed: "The backup could not be written to that folder. Check there is space, then try again. Nothing was changed.",
+  backup_failed:
+    "The backup could not be written to that folder. Check there is space, then try again. Nothing was changed.",
   backup_unreadable: "The copy did not pass its check, so it was not kept. Try again. Nothing was changed.",
   backup_incomplete: "The backup was missing a file, so it was not kept. Try again. Nothing was changed.",
   size_mismatch: "That file is not the AI model you chose: its size is different.",
@@ -112,7 +120,8 @@ const MESSAGES: Record<string, string> = {
   deviation_not_approved: "That AI model has not passed its review yet, so it can't be installed.",
   not_gguf: "Choose a .gguf AI model file.",
   model_installed: "That AI model is already installed.",
-  mirror_unavailable: "Downloading isn't available in this build yet. Use the AI model file from the installer instead.",
+  mirror_unavailable:
+    "Downloading isn't available in this build yet. Use the AI model file from the installer instead.",
   not_in_electron: "This needs the desktop app.",
   mirror_unreachable:
     "The download stopped: the publisher could not be reached. What arrived is kept; carry on when you are online.",
@@ -207,7 +216,10 @@ export function toEvent(e: LiveEvent, streamId: string): EvidenceEvent {
   // A backup is shown as the design's "Backed up your AIOS" (an export of kind backup).
   if (e.event_type === "backup_created") payload.kind = "backup";
   if (typeof payload.model_id === "string" && payload.entry_id === undefined) payload.entry_id = payload.model_id;
-  const provider = payload.provider === "local" || payload.provider === "company" || payload.provider === "resource" ? payload.provider : undefined;
+  const provider =
+    payload.provider === "local" || payload.provider === "company" || payload.provider === "resource"
+      ? payload.provider
+      : undefined;
   return {
     seq: e.seq ?? e.id,
     format_version: 1,
@@ -302,7 +314,9 @@ export function applyStream(stream: LiveStream): void {
 }
 
 export function applyAllowlist(entries: Awaited<ReturnType<ReturnType<typeof bridge>["settings"]["network"]>>): void {
-  setLive({ allowlist: entries.map((e) => ({ id: e.id, host: e.host, purpose: e.purpose, kind: e.kind, enabled: e.enabled })) });
+  setLive({
+    allowlist: entries.map((e) => ({ id: e.id, host: e.host, purpose: e.purpose, kind: e.kind, enabled: e.enabled })),
+  });
 }
 
 /** Setup status into the store: first-run state and the store's stream identity. */
@@ -353,7 +367,13 @@ export function toKnowledgeDoc(d: LiveKnowledgeDoc): KnowledgeDoc {
 
 /** Before loading: forget what an earlier load put in the store, so nothing stale is shown. */
 export function clearLoaded(): void {
-  useExtras.setState({ knowledge: [], skillCatalogue: [], installedSkills: [], skillInstalls: {}, linkedResources: [] });
+  useExtras.setState({
+    knowledge: [],
+    skillCatalogue: [],
+    installedSkills: [],
+    skillInstalls: {},
+    linkedResources: [],
+  });
   useStore.setState((s) => ({
     projects: [],
     conversations: [],
@@ -425,10 +445,18 @@ export async function refreshStatus(): Promise<SetupStatus> {
   return status;
 }
 
+/** The workspaces, and the current one's projects. The current workspace is the one chosen last
+ * on this computer if it still exists, else the first. Other workspaces' projects are never
+ * loaded, so nothing of theirs can show (or be searched) here. */
 export async function refreshProjects(): Promise<Project[]> {
   const newest = ticket("projects");
-  const projects = (await bridge().projects.list()).map(toProject);
-  if (newest()) useStore.setState({ projects });
+  const workspaces = await bridge().workspaces.list();
+  const chosen = useStore.getState().ui.workspaceId;
+  const current = workspaces.find((w) => w.id === chosen) ?? workspaces[0] ?? null;
+  const projects = current ? (await bridge().projects.list(current.id)).map(toProject) : [];
+  if (!newest()) return projects;
+  useStore.setState({ workspaces, projects });
+  if ((current?.id ?? null) !== chosen) useStore.getState().setWorkspace(current?.id ?? null);
   return projects;
 }
 
@@ -460,7 +488,9 @@ export async function loadMessages(conversationId: string): Promise<void> {
   const [list, summary] = await Promise.all([
     bridge().conversations.messages(conversationId),
     // The summary of the earlier messages of a long conversation (M-07); a failed read shows none.
-    bridge().conversations.summary(conversationId).catch(() => null),
+    bridge()
+      .conversations.summary(conversationId)
+      .catch(() => null),
   ]);
   if (!newest()) return;
   const conversation = useStore.getState().conversations.find((c) => c.id === conversationId);
@@ -484,7 +514,12 @@ export async function refreshSkills(): Promise<void> {
   const { catalogue, installed } = await bridge().skills.list();
   if (!current()) return;
   useExtras.setState({
-    skillCatalogue: catalogue.map((e) => ({ ...e, included: e.included ?? undefined, own: e.own ?? undefined, available: e.available ?? undefined })),
+    skillCatalogue: catalogue.map((e) => ({
+      ...e,
+      included: e.included ?? undefined,
+      own: e.own ?? undefined,
+      available: e.available ?? undefined,
+    })),
     installedSkills: installed,
   });
 }
@@ -515,7 +550,9 @@ async function loadEvents(): Promise<void> {
     bridge().evidence.list(),
     bridge().evidence.status(),
     // A writer that has not run yet: the record shows without checkpoints.
-    bridge().evidence.checkpoints().catch(() => []),
+    bridge()
+      .evidence.checkpoints()
+      .catch(() => []),
   ]);
   if (!newest()) return latestEvents;
   const streamId = useStore.getState().stream.stream_id;
@@ -659,7 +696,14 @@ export function stopWatchingDownloads(): void {
 /** Everything a set-up workspace shows. Messages load per conversation. */
 export async function refreshWorkspace(): Promise<void> {
   await refreshProjects();
-  await Promise.all([refreshConversations(), refreshEvents(), refreshModels(), refreshKnowledge(), refreshSkills(), refreshResources()]);
+  await Promise.all([
+    refreshConversations(),
+    refreshEvents(),
+    refreshModels(),
+    refreshKnowledge(),
+    refreshSkills(),
+    refreshResources(),
+  ]);
   await refreshHealthQuietly(); // after the models: the loaded model is matched against them
   // Facts for Settings and Activity: a failed read never fails the workspace.
   await Promise.all([refreshSystem().catch(() => undefined), refreshStream().catch(() => undefined)]);

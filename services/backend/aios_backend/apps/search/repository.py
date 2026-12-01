@@ -11,7 +11,7 @@ from sqlalchemy import Row, func, select, text
 from sqlalchemy.orm import Session
 
 from aios_backend.apps.search.models import SearchEntry
-from db.models import Conversation, Message, Project
+from db.models import Conversation, Message, Project, Workspace
 
 TRIGRAM = 3
 
@@ -28,6 +28,7 @@ def matching_messages(
     project_id: str | None = None,
     role: str | None = None,
     include_archived: bool = True,
+    workspace_id: str | None = None,
 ) -> Sequence[Row[Message, str]]:
     stmt = select(Message, Conversation.project_id).join(
         Conversation, Conversation.id == Message.conversation_id
@@ -47,8 +48,14 @@ def matching_messages(
         stmt = stmt.where(Conversation.project_id == project_id)
     if role is not None:
         stmt = stmt.where(Message.role == role)
+    if workspace_id is not None or not include_archived:
+        stmt = stmt.join(Project, Project.id == Conversation.project_id)
+    if workspace_id is not None:
+        stmt = stmt.where(Project.workspace_id == workspace_id)
     if not include_archived:
-        stmt = stmt.join(Project, Project.id == Conversation.project_id).where(
-            Conversation.archived.is_(False), Project.archived.is_(False)
-        )
+        stmt = stmt.where(Conversation.archived.is_(False), Project.archived.is_(False))
     return session.execute(stmt.order_by(Message.created_at.desc()).limit(limit)).all()
+
+
+def workspace_exists(session: Session, workspace_id: str) -> bool:
+    return session.get(Workspace, workspace_id) is not None
