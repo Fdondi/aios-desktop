@@ -31,6 +31,14 @@ Settings that cannot live in the repository. Do once, as an organisation owner o
    GitHub masks them in logs; never put them in files.
 7. **Actions.** Settings → Actions → General: allow GitHub Actions; workflow permissions "Read
    repository contents" (release.yml asks for `contents: write` itself).
+8. **Private security reports ([SECURITY.md](../SECURITY.md)).** Repository → Settings → Advanced
+   Security (on some plans "Code security") → **Private vulnerability reporting → Enable**. Then
+   Organisation → Settings → Access → **Organization roles → Role assignments → New role
+   assignment**: the team `security-reviewers`, role **Security manager**, so reports and security
+   alerts reach the reviewers and not only the admins.
+   On the same Advanced Security page, enable **Secret Protection** with **Push protection**, so a
+   push that contains a key or token is blocked (invariant 3).
+   Check: the repository's Security and quality tab shows **Report a vulnerability**.
 
 ## Checking the acceptance criteria
 

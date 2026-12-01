@@ -74,9 +74,10 @@ export const chatHandlers: Record<string, Handler> = {
 };
 
 export const searchHandlers: Record<string, Handler> = {
-  "search.query": async (b, q) => {
+  "search.query": async (b, q, workspaceId) => {
     const query = encodeURIComponent(z.string().max(200).parse(q));
-    return z.array(SearchHit).parse(await b.client.request("GET", `/search?q=${query}`));
+    const scope = workspaceId === undefined ? "" : `&workspace_id=${Id.parse(workspaceId)}`;
+    return z.array(SearchHit).parse(await b.client.request("GET", `/search?q=${query}${scope}`));
   },
 };
 

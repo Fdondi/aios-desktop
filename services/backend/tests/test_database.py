@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from aios_backend.config import Settings
 from db import migrate, session
-from db.models import Project
+from db.models import Project, Workspace
 from db.session import Database
 from db.sqlcipher import DatabaseKeyMissing
 
@@ -36,9 +36,12 @@ def test_migrations_downgrade_and_upgrade_again(db: Database) -> None:
 
 def test_rows_round_trip(db: Database) -> None:
     with db.session() as s:
+        s.add(Workspace(id="w1", name="Workspace"))
+        s.flush()
         s.add(
             Project(
                 id="p1",
+                workspace_id="w1",
                 name="Round trip",
                 classification="internal",
                 classification_source="project",

@@ -126,6 +126,7 @@ function fakeBridge() {
       ),
     },
     // An empty workspace: the full stack is covered by e2e/fullStack.e2e.ts.
+    workspaces: { ...unused(), list: vi.fn(async () => []) },
     projects: { ...unused(), list: vi.fn(async () => []) },
     conversations: {
       ...unused(),

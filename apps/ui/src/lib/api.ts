@@ -169,15 +169,64 @@ async function addKnowledge(names: string[], call: () => Promise<Parameters<type
   }
 }
 
+/** The workspace the menu shows; new projects, imports and search go into it. */
+const currentWorkspace = (): string | undefined => s().ui.workspaceId ?? undefined
+
+/** Show another workspace: only its projects and their conversations are loaded. */
+async function showWorkspace(id: string): Promise<void> {
+  const st = s()
+  st.setWorkspace(id)
+  // Nothing of the workspace that was shown stays on screen while the new one loads.
+  useStore.setState({ projects: [], conversations: [], messages: [], summaries: [] })
+  if (st.ui.lastProjectId) st.setLastProject(null)
+  await refreshProjects()
+  await refreshConversations()
+}
+
 export const api = {
   /** GET /health */
   health: () => s().health,
+
+  /** GET /workspaces, POST /workspaces, PATCH /workspaces/{id} */
+  workspaces: {
+    list: () => s().workspaces,
+    current: () => s().workspaces.find((w) => w.id === s().ui.workspaceId),
+    /** Makes the workspace with its first project and switches to it. Throws with the words to show. */
+    create: async (input: { name: string; firstProjectName: string }): Promise<{ workspaceId: string; projectId: string }> => {
+      let created
+      try {
+        created = await bridge().workspaces.create({ name: input.name.trim(), first_project_name: input.firstProjectName.trim() })
+      } catch (err) {
+        throw new Error(messageFor(err))
+      }
+      await showWorkspace(created.workspace.id)
+      s().setLastProject(created.project.id)
+      return { workspaceId: created.workspace.id, projectId: created.project.id }
+    },
+    /** Throws with the words to show (a name that is taken stays in the dialog). */
+    rename: async (id: string, name: string): Promise<void> => {
+      try {
+        await bridge().workspaces.rename(id, { name: name.trim() })
+      } catch (err) {
+        throw new Error(messageFor(err))
+      }
+      await refreshProjects()
+    },
+    switchTo: async (id: string): Promise<void> => {
+      if (id === s().ui.workspaceId) return
+      try {
+        await showWorkspace(id)
+      } catch (err) {
+        reportFailure(err, 'Could not open that workspace')
+      }
+    },
+  },
 
   /** GET /projects, POST /projects, PATCH /projects/{id}, DELETE /projects/{id} */
   projects: {
     list: () => s().projects,
     create: async (input: { name: string; classification: Classification }): Promise<Project | undefined> => {
-      const created = await change('Project not created', () => bridge().projects.create(input))
+      const created = await change('Project not created', () => bridge().projects.create({ ...input, workspace_id: currentWorkspace() }))
       return created && toProject(created)
     },
     rename: (id: string, name: string) => void change('Not renamed', () => bridge().projects.update(id, { name }), refreshProjects),
@@ -209,7 +258,7 @@ export const api = {
     importPackage: async (path?: string): Promise<ImportOutcome> => {
       if (!path) return { ok: false, error: 'No file was chosen. Nothing was added.' }
       try {
-        const result = await bridge().projects.importPackage(path)
+        const result = await bridge().projects.importPackage(path, currentWorkspace())
         await refreshWorkspace()
         return { ok: true, result }
       } catch (err) {
@@ -434,7 +483,7 @@ export const api = {
   },
 
   /** GET /search?q= */
-  search: async (q: string): Promise<SearchHit[]> => bridge().search.query(q),
+  search: async (q: string): Promise<SearchHit[]> => bridge().search.query(q, currentWorkspace()),
 
   /** GET, PATCH /settings; the update check runs in Electron main's updater */
   settings: {

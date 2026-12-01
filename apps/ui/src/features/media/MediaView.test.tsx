@@ -9,6 +9,7 @@ import { MediaView } from './MediaView'
 
 const PROJECT: Project = {
   id: 'p1',
+  workspace_id: 'w1',
   name: 'Campaign',
   classification: 'internal',
   classification_source: 'project',

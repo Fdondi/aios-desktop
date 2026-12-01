@@ -11,6 +11,7 @@ import type {
   Project,
   ProviderType,
   Summary,
+  Workspace,
 } from '@/lib/types'
 import { hashHex, ZERO_HASH } from '@/lib/hash'
 import { SIM_CATALOGUE as CATALOGUE } from './catalogue'
@@ -84,6 +85,12 @@ export const SEED_INSTALLED_MODELS: InstalledModel[] = [
 /* Projects                                                             */
 /* ------------------------------------------------------------------ */
 
+/** The one sample workspace; every sample project is in it. */
+export const SEED_WORKSPACE_ID = '0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e'
+export const SEED_WORKSPACES: Workspace[] = [
+  { id: SEED_WORKSPACE_ID, name: 'My Workspace', created_at: ago(19 * DAY + 2 * HOUR), updated_at: ago(19 * DAY + 2 * HOUR) },
+]
+
 const P = {
   workspace: 'f3a1c2d4-7e8b-4a9c-8d1e-2f3a4b5c6d70',
   harbourline: 'a8b7c6d5-4e3f-4a2b-9c1d-0e9f8a7b6c51',
@@ -96,7 +103,8 @@ const P = {
 export const SEED_PROJECTS: Project[] = [
   {
     id: P.workspace,
-    name: 'My project',
+    workspace_id: SEED_WORKSPACE_ID,
+    name: 'My Project',
     classification: 'restricted',
     classification_source: 'project',
     company_ai_enabled: false,
@@ -106,6 +114,7 @@ export const SEED_PROJECTS: Project[] = [
   },
   {
     id: P.harbourline,
+    workspace_id: SEED_WORKSPACE_ID,
     name: 'Harbourline lease review',
     classification: 'restricted',
     classification_source: 'project',
@@ -116,6 +125,7 @@ export const SEED_PROJECTS: Project[] = [
   },
   {
     id: P.handbook,
+    workspace_id: SEED_WORKSPACE_ID,
     name: 'Team handbook',
     classification: 'internal',
     classification_source: 'project',
@@ -126,6 +136,7 @@ export const SEED_PROJECTS: Project[] = [
   },
   {
     id: P.blogWorking,
+    workspace_id: SEED_WORKSPACE_ID,
     name: 'Launch post (working)',
     classification: 'restricted',
     classification_source: 'project',
@@ -136,6 +147,7 @@ export const SEED_PROJECTS: Project[] = [
   },
   {
     id: P.blog,
+    workspace_id: SEED_WORKSPACE_ID,
     name: 'Launch post (public draft)',
     classification: 'public',
     classification_source: 'review',
@@ -147,6 +159,7 @@ export const SEED_PROJECTS: Project[] = [
   },
   {
     id: P.q3,
+    workspace_id: SEED_WORKSPACE_ID,
     name: 'Q3 planning',
     classification: 'internal',
     classification_source: 'project',

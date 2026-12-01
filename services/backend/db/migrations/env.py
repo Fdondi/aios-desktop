@@ -32,6 +32,13 @@ def run() -> None:
         db = Database(settings)
 
     with db.engine.connect() as connection:
+        # Batch mode copies a table and drops the old one. Every connection turns foreign keys on
+        # (db.sqlcipher), and with them on, dropping a parent table such as ``projects`` runs its
+        # ON DELETE CASCADE: every conversation and message would go. So they are off while
+        # migrating (SQLite's own procedure for changing a table, lang_altertable.html section
+        # 7), and the result is checked before they go back on. The pragma only takes effect
+        # outside a transaction, so it is sent before the migration's transaction begins.
+        connection.exec_driver_sql("PRAGMA foreign_keys = OFF")
         context.configure(
             connection=connection,
             target_metadata=metadata,
@@ -39,9 +46,15 @@ def run() -> None:
             compare_type=True,
             include_object=include_object,
         )
-        with context.begin_transaction():
-            context.run_migrations()
-        connection.commit()
+        try:
+            with context.begin_transaction():
+                context.run_migrations()
+                broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+                if broken:  # rolled back: the store stays as it was before the migration
+                    raise RuntimeError(f"migration left {len(broken)} broken references")
+            connection.commit()
+        finally:
+            connection.exec_driver_sql("PRAGMA foreign_keys = ON")
 
 
 run()
