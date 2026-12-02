@@ -420,6 +420,22 @@ function runDownload(entryId: string): void {
 }
 
 /* ------------------------------------------------------------------ the bridge */
+/** Prompt masking in the browser preview: Settings as a new install has them. */
+const MASK_GROUP: Record<string, "always_hidden" | "default" | "off"> = { PASSWORD: "always_hidden", SECRET: "always_hidden", COMPANY: "off", PLACE: "off", HEALTH: "off", AGE: "off" };
+const simMasking = {
+  categories: ["SECRET", "PASSWORD", "CARD", "IBAN", "BANK_ACCOUNT", "ID_NUMBER", "EMAIL", "PHONE", "URL", "IP_ADDRESS", "DATE_OF_BIRTH", "ADDRESS", "TERM", "PERSON", "COMPANY", "PLACE", "HEALTH", "AGE"].map((id) => ({
+    id,
+    on: MASK_GROUP[id] !== "off",
+    locked: MASK_GROUP[id] === "always_hidden",
+    group: MASK_GROUP[id] ?? ("default" as const),
+    by_organisation: false,
+  })),
+  health_check: "off" as const,
+  enabled: true,
+  organisation_hide: [] as string[],
+};
+const simTerms: Array<{ id: string; workspace_id: string; term: string; kind: "hide" | "allow"; created_at: string }> = [];
+
 export const simBridge: AiosBridge = {
   system: {
     health: async () => ({
@@ -590,6 +606,21 @@ export const simBridge: AiosBridge = {
     checkCatalogue: async () => {
       state.settings.last_catalogue_check = now();
       return { version: CATALOGUE_VERSION, changed: false, checked_at: now() };
+    },
+    masking: async () => ({ ...simMasking }),
+    updateMasking: async (categories: Record<string, boolean>) => {
+      simMasking.categories = simMasking.categories.map((c) => (c.id in categories && !c.locked ? { ...c, on: categories[c.id] } : c));
+      return { ...simMasking };
+    },
+    maskingTerms: async () => [...simTerms],
+    addMaskingTerm: async (workspaceId: string, term: string, kind: "hide" | "allow") => {
+      const row = { id: `term-${simTerms.length + 1}-${Date.now()}`, workspace_id: workspaceId, term, kind, created_at: new Date().toISOString() };
+      simTerms.push(row);
+      return row;
+    },
+    removeMaskingTerm: async (_workspaceId: string, termId: string) => {
+      const at = simTerms.findIndex((t) => t.id === termId);
+      if (at >= 0) simTerms.splice(at, 1);
     },
   },
 
@@ -799,6 +830,9 @@ export const simBridge: AiosBridge = {
     generation: async () => ({ generating: false, message_id: null, phase: null, provider: null, text: null }),
     summary: async () => null,
     stop: async () => fail("not_generating"),
+    maskingPreview: async () => ({ applies: false, messages: [], details: [], hidden: 0, sent: 0, counts: {}, password: false }),
+    maskingChoice: async () => undefined,
+    maskingRecord: async () => fail("masking_record_not_found"),
   },
 
   // The preview has no key store: linking says it needs the desktop app.

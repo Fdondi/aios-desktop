@@ -14,6 +14,7 @@ import { Callout } from '@/components/ui/feedback'
 import { Kbd } from '@/components/ui/layout'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Tooltip } from '@/components/ui/overlays'
 import { MoveToCompanyDialog, MoveToResourceDialog } from './ChatDialogs'
+import { MaskFailed, MaskLine, MaskUnderlay, useTypingMask } from './masking/TypingMask'
 import { KnowledgeButton, KnowledgeChips } from './KnowledgePicker'
 import { documentNamedIn, useChosenDocuments, useKnowledgeUse } from './knowledgeUse'
 import { lowerFirst } from './Starters'
@@ -40,6 +41,10 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
   /** The words in the box came from speaking. The note above the box shows until they are sent or cleared. */
   const [fromVoice, setFromVoice] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
+  /** The underlines behind the box scroll with it. */
+  const underlay = useRef<HTMLDivElement>(null)
+  /** The last send could not be checked for private details, so nothing was sent. */
+  const [maskFailed, setMaskFailed] = useState(false)
   /** A range to select once the starter text is in the box, so typing replaces the first blank. */
   const selectAfterFill = useRef<[number, number] | null>(null)
   /** After an example is filled in, show its first line, not its last. */
@@ -205,24 +210,37 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
   const transcribing = recording.phase !== 'idle'
   const speaking = dictation.phase !== 'idle' || transcribing
 
-  const send = async () => {
+  // Private details AIOS will hide from a cloud model, found as the person types (on this computer).
+  const typingMask = useTypingMask(conversation.id, text, isResource && !disabled && !speaking)
+
+  /** ``review``: open the question on Review (the line under the box). */
+  const send = async (review = false) => {
     if (!text.trim() || busy || otherBusy || disabled) return
+    setMaskFailed(false)
+    const sent = text
     const names = isCompany ? [] : chosenDocs.map((d) => d.name)
-    sending.current = names.length ? { text: text.trim(), names } : null
+    sending.current = names.length ? { text: sent.trim(), names } : null
+    // The box empties as soon as the message goes, as in other chat apps: the question shows in
+    // the conversation, not twice. It also means a second Enter has nothing to send again.
+    setText('')
+    setFromVoice(false)
+    setSampleId(null)
+    setTooLong(false)
     // The chosen documents' text goes with the question; Company never gets them (they stay on this computer).
-    const result = await api.conversations.send(conversation.id, text, isCompany ? [] : chosenDocs.map((d) => d.id))
-    if (result.ok) {
-      setText('')
-      setFromVoice(false)
-      setSampleId(null)
-      setTooLong(false)
-    } else if (result.reason === 'too_large') {
+    const result = await api.conversations.send(conversation.id, sent, isCompany ? [] : chosenDocs.map((d) => d.id), review)
+    if (result.ok) return
+    // Not sent: the text comes back so nothing is lost, unless the person already typed something new.
+    setText((now) => (now ? now : sent))
+    if (result.reason === 'too_large') {
       // The reason carries figures; people get the fix instead.
       sending.current = null
       setTooLong(true)
     } else if (result.reason === 'company_unreachable' || result.reason === 'model_missing') {
-      // A dialog takes over; the text stays in the box, and so do the chosen documents.
-      setTooLong(false)
+      // A dialog takes over; the text is back in the box, and the chosen documents stay.
+    } else if (result.reason === 'masking_failed') {
+      // Nothing left this computer: the message stays in the box, with no "send anyway".
+      sending.current = null
+      setMaskFailed(true)
     } else if (result.reason === 'no_model') {
       sending.current = null
       navigate('/models')
@@ -239,6 +257,15 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
     // The gutter matches the scrolling thread above, so the box and the messages share one centre line.
     <div className="scroll-stable shrink-0 overflow-y-hidden border-t border-line-soft bg-white px-5 pb-4 pt-3">
       <div className="mx-auto max-w-[760px]">
+        {maskFailed && isResource && (
+          <MaskFailed
+            onRetry={() => void send()}
+            onLocal={async () => {
+              setMaskFailed(false)
+              if (await api.conversations.moveBack(conversation.id)) void send()
+            }}
+          />
+        )}
         {tooLong && (
           <Callout tone="deny" compact className="mb-3" title="That message is too long.">
             {limitWords > 0 && `This AI model takes up to about ${limitWords.toLocaleString('en-GB')} words at a time. `}
@@ -284,11 +311,17 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
             {dictation.phase !== 'idle' && <VoicePanel dictation={dictation} className="animate-fade" />}
             {transcribing && <RecordingPanel job={recording} className="animate-fade" />}
             <div className={speaking ? 'hidden' : undefined}>
+              <div className="relative">
+              {isResource && <MaskUnderlay preview={maskFailed ? null : typingMask} text={text} scrollRef={underlay} />}
               <textarea
                 ref={ref}
                 value={text}
+                onScroll={(e) => {
+                  if (underlay.current) underlay.current.scrollTop = e.currentTarget.scrollTop
+                }}
                 onChange={(e) => {
                   setText(e.target.value)
+                  if (maskFailed) setMaskFailed(false)
                   if (tooLong) setTooLong(false)
                   if (!e.target.value.trim()) setFromVoice(false)
                 }}
@@ -302,8 +335,10 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
                 disabled={disabled}
                 rows={1}
                 aria-label="Message"
-                className="block w-full resize-none bg-transparent px-4 pt-3 pb-1 text-md leading-6 text-ink placeholder:text-ink-50 focus:outline-none disabled:cursor-not-allowed"
+                className="relative block w-full resize-none bg-transparent px-4 pt-3 pb-1 text-md leading-6 text-ink placeholder:text-ink-50 focus:outline-none disabled:cursor-not-allowed"
               />
+              </div>
+              {isResource && text.trim() && <MaskLine preview={typingMask} failed={maskFailed} target={resourceName} onReview={() => void send(true)} />}
               <div className="flex items-center justify-between gap-2 px-2 pb-2">
                 <div className="flex min-w-0 items-center gap-1">
                   {/* Documents from My secure knowledge to ask with */}
@@ -313,8 +348,9 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
 
                   {/* AI model */}
                   <Menu>
-                    <MenuTrigger asChild>
-                      <button className="inline-flex h-7 min-w-0 max-w-64 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-ink-soft transition-colors hover:bg-ink-6 hover:text-ink disabled:cursor-not-allowed disabled:opacity-60" disabled={isCompany || busy || disabled} aria-label={`AI model for this conversation: ${currentLabel}`}>
+                    {/* The trigger itself is disabled too: the menu opens on pointer down, which a disabled button still receives. */}
+                    <MenuTrigger asChild disabled={isCompany || busy || disabled}>
+                      <button className="inline-flex h-7 min-w-0 max-w-64 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-ink-soft transition-colors hover:bg-ink-6 hover:text-ink disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-ink-soft" disabled={isCompany || busy || disabled} aria-label={`AI model for this conversation: ${currentLabel}`}>
                         <Cpu className="size-3.5 shrink-0" />
                         <span className="truncate">{currentLabel}</span>
                         {!isCompany && <ChevronDown className="size-3 shrink-0 text-ink-50" />}
@@ -343,8 +379,8 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
                   {/* Where it runs. A choice while the Company server (lab builds) or a linked resource is there; otherwise it is a statement. */}
                   {companyFlag || resource || isCompany ? (
                     <Menu>
-                      <MenuTrigger asChild>
-                        <button className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-ink-soft transition-colors hover:bg-ink-6 hover:text-ink disabled:opacity-60" disabled={busy || disabled} aria-label={`Where this conversation runs: ${isResource ? resourceName : isCompany ? 'Company server' : 'This computer'}`}>
+                      <MenuTrigger asChild disabled={busy || disabled}>
+                        <button className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-ink-soft transition-colors hover:bg-ink-6 hover:text-ink disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-ink-soft" disabled={busy || disabled} aria-label={`Where this conversation runs: ${isResource ? resourceName : isCompany ? 'Company server' : 'This computer'}`}>
                           {isResource ? <ResourceLogo id={resource?.id} /> : isCompany ? <Building2 className="size-3.5" /> : <MonitorSmartphone className="size-3.5" />}
                           <span>{isResource ? resourceName : isCompany ? 'Company server' : 'This computer'}</span>
                           <ChevronDown className="size-3 text-ink-50" />
@@ -407,7 +443,7 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
                   ) : (
                     <Tooltip content={otherBusy ? 'Another conversation is still being answered' : 'Send (Enter)'}>
                       <button
-                        onClick={send}
+                        onClick={() => void send()}
                         disabled={!canSend}
                         aria-label="Send message"
                         className="inline-flex size-8 items-center justify-center rounded-md bg-green text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(22,33,27,0.18)] transition-[background-color,color,box-shadow,transform] duration-(--duration-micro) ease-(--ease-out) hover:bg-green-deep active:translate-y-px active:bg-green-dark disabled:cursor-not-allowed disabled:bg-ink-6 disabled:text-ink-50 disabled:shadow-none disabled:active:translate-y-0"

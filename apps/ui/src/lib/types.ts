@@ -73,6 +73,9 @@ export interface Message {
   model_id: string | null
   prompt_tokens: number
   completion_tokens: number
+  /** Sent to a cloud AI model: private details hidden from it, and those sent as they are. */
+  hidden?: number | null
+  sent_as_is?: number | null
   created_at: string
   /** The evidence event has not been acknowledged by the writer yet (outbox replay pending). */
   evidence_pending?: boolean

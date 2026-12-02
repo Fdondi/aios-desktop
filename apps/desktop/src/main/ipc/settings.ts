@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AllowlistEntry, CatalogueCheck, Settings, SettingsPatch } from "@aios/bridge-contract";
+import { AllowlistEntry, CatalogueCheck, Id, MaskingSettings, MaskingTerm, Settings, SettingsPatch } from "@aios/bridge-contract";
 import { checkForUpdate } from "../updater.js";
 import type { Handler } from "./index.js";
 
@@ -11,4 +11,24 @@ export const settingsHandlers: Record<string, Handler> = {
   "settings.checkForUpdates": async (b) => Settings.parse(await checkForUpdate(b, true)),
   "settings.checkCatalogue": async (b) =>
     CatalogueCheck.parse(await b.client.request("POST", "/models/catalogue/check", { manual: true })),
+  // What is hidden before a message goes to a cloud AI model (prompt masking).
+  "settings.masking": async (b) => MaskingSettings.parse(await b.client.request("GET", "/settings/masking")),
+  "settings.updateMasking": async (b, categories) =>
+    MaskingSettings.parse(
+      await b.client.request("PATCH", "/settings/masking", {
+        categories: z.record(z.string().regex(/^[A-Z_]{1,32}$/), z.boolean()).parse(categories),
+      }),
+    ),
+  "settings.maskingTerms": async (b, workspaceId) =>
+    z.array(MaskingTerm).parse(await b.client.request("GET", `/workspaces/${Id.parse(workspaceId)}/masking-terms`)),
+  "settings.addMaskingTerm": async (b, workspaceId, term, kind) =>
+    MaskingTerm.parse(
+      await b.client.request("POST", `/workspaces/${Id.parse(workspaceId)}/masking-terms`, {
+        term: z.string().min(1).max(200).parse(term),
+        kind: z.enum(["hide", "allow"]).parse(kind),
+      }),
+    ),
+  "settings.removeMaskingTerm": async (b, workspaceId, termId) => {
+    await b.client.request("DELETE", `/workspaces/${Id.parse(workspaceId)}/masking-terms/${Id.parse(termId)}`);
+  },
 };

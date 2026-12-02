@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Building2, Cloud } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useStore } from '@/lib/store'
@@ -7,6 +7,10 @@ import { pluralise } from '@/lib/format'
 import { ClassChip } from '@/components/ui/chips'
 import { ConfirmDialog } from '@/components/ui/overlays'
 import { Field, Select } from '@/components/ui/fields'
+import type { MaskPreview } from '@aios/bridge-contract'
+import { MaskReview } from './masking/MaskReview'
+import { MaskSummary } from './masking/MaskSummary'
+import { applyHide, applyPick } from './masking/choices'
 
 /**
  * Lab only. The confirmation from MVP 11.3: the description is the specification
@@ -60,6 +64,75 @@ export function MoveToResourceDialog({ open, onOpenChange, conversation, resourc
   const here = conversation.current_provider === 'resource' && models.some((m) => m.id === conversation.model_id)
   const [modelId, setModelId] = useState(() => (here ? models.find((m) => m.id !== conversation.model_id) : models[0])?.id ?? '')
   const modelName = models.find((m) => m.id === modelId)?.name ?? modelId
+
+  // Moving sends the whole history, so the question counts the private details across all of it.
+  const [preview, setPreview] = useState<MaskPreview | null>(null)
+  const [reviewing, setReviewing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const lookAgain = async () => {
+    const found = await api.masking.preview(conversation.id, { scope: 'move', resource_id: resource.id, model_id: modelId })
+    setPreview(found && found !== 'failed' && found.applies ? found : null)
+  }
+  useEffect(() => {
+    if (!open || here || !modelId) {
+      setPreview(null)
+      return
+    }
+    let stale = false
+    void api.masking.preview(conversation.id, { scope: 'move', resource_id: resource.id, model_id: modelId }).then((found) => {
+      if (!stale) setPreview(found && found !== 'failed' && found.applies ? found : null)
+    })
+    return () => {
+      stale = true
+    }
+  }, [open, here, modelId, conversation.id, resource.id])
+
+  const move = () => {
+    setReviewing(false)
+    if (!modelId || (here && modelId === conversation.model_id)) return onOpenChange(false)
+    api.conversations.setProvider(conversation.id, 'resource', true, resource.id, modelId)
+    onOpenChange(false)
+    toast({ kind: 'info', title: `Moved to ${modelName}`, description: 'A line in the conversation marks the move, and Activity keeps a note of it.' })
+  }
+
+  if (open && reviewing && preview) {
+    return (
+      <MaskReview
+        open
+        move
+        preview={preview}
+        target={name}
+        model={modelName}
+        busy={busy}
+        allowLabel="Send and move"
+        onPick={async (detail, pick) => {
+          setBusy(true)
+          try {
+            await applyPick(conversation.id, detail, pick, [])
+            await lookAgain()
+          } finally {
+            setBusy(false)
+          }
+        }}
+        onHide={async (text, always) => {
+          setBusy(true)
+          try {
+            await applyHide(conversation.id, text, always)
+            await lookAgain()
+          } finally {
+            setBusy(false)
+          }
+        }}
+        onBack={() => setReviewing(false)}
+        onStay={() => {
+          setReviewing(false)
+          onOpenChange(false)
+        }}
+        onAllow={move}
+      />
+    )
+  }
+
   return (
     <ConfirmDialog
       open={open}
@@ -69,12 +142,7 @@ export function MoveToResourceDialog({ open, onOpenChange, conversation, resourc
       description={`This conversation's history will be sent to ${modelName}, a cloud AI model of ${name} you linked. Each model is charged at its own price.`}
       confirmLabel="Send and move"
       cancelLabel="Stay on this computer"
-      onConfirm={() => {
-        if (!modelId || (here && modelId === conversation.model_id)) return onOpenChange(false)
-        api.conversations.setProvider(conversation.id, 'resource', true, resource.id, modelId)
-        onOpenChange(false)
-        toast({ kind: 'info', title: `Moved to ${modelName}`, description: 'A line in the conversation marks the move, and Activity keeps a note of it.' })
-      }}
+      onConfirm={move}
     >
       {models.length > 1 && (
         <Field label="AI model" htmlFor="resource-model" hint="Bigger models answer better and cost more per word.">
@@ -96,6 +164,11 @@ export function MoveToResourceDialog({ open, onOpenChange, conversation, resourc
         </div>
         <ClassChip value={conversation.classification_effective} />
       </div>
+      {preview && count > 0 && (
+        <div className="mt-4">
+          <MaskSummary preview={preview} target={name} move onReview={() => setReviewing(true)} />
+        </div>
+      )}
     </ConfirmDialog>
   )
 }

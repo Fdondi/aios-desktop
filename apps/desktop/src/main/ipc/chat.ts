@@ -14,6 +14,10 @@ import {
   Id,
   ModelName,
   KnowledgeIds,
+  MaskChoice,
+  MaskPreview,
+  MaskPreviewInput,
+  MaskRecord,
   Message,
   Provider,
   ProvidersStatus,
@@ -23,6 +27,8 @@ import { pickSaveTarget } from "./dialogs.js";
 import type { Handler } from "./index.js";
 
 const conv = (id: unknown) => `/conversations/${Id.parse(id)}`;
+// Details sent as they are this time only (prompt masking, Review). Content: never logged.
+const SendOnce = z.array(z.string().min(1).max(2000)).max(200).optional();
 
 /** Conversations and messages. Message text passes through main and is never logged. */
 export const chatHandlers: Record<string, Handler> = {
@@ -50,21 +56,33 @@ export const chatHandlers: Record<string, Handler> = {
     ),
   "conversations.messages": async (b, id) =>
     z.array(Message).parse(await b.client.request("GET", `${conv(id)}/messages`)),
-  "conversations.send": async (b, id, text, knowledgeIds, allowed) =>
+  "conversations.send": async (b, id, text, knowledgeIds, allowed, sendOnce) =>
     Exchange.parse(
       await b.client.requestLong("POST", `${conv(id)}/messages`, {
         text: z.string().min(1).max(200_000).parse(text),
         knowledge_ids: KnowledgeIds.parse(knowledgeIds) ?? [],
         allowed: z.boolean().optional().parse(allowed) ?? false,
+        send_once: SendOnce.parse(sendOnce) ?? [],
       }),
     ),
-  "conversations.regenerate": async (b, id, allowed, knowledgeIds) =>
+  "conversations.regenerate": async (b, id, allowed, knowledgeIds, sendOnce) =>
     Exchange.parse(
       await b.client.requestLong("POST", `${conv(id)}/regenerate`, {
         allowed: z.boolean().optional().parse(allowed) ?? false,
         knowledge_ids: KnowledgeIds.parse(knowledgeIds) ?? [],
+        send_once: SendOnce.parse(sendOnce) ?? [],
       }),
     ),
+  "conversations.maskingPreview": async (b, id, input) =>
+    MaskPreview.parse(await b.client.request("POST", `${conv(id)}/masking/preview`, MaskPreviewInput.parse(input))),
+  "conversations.maskingChoice": async (b, id, value, choice) => {
+    await b.client.request("PUT", `${conv(id)}/masking/choices`, {
+      value: z.string().min(1).max(2000).parse(value),
+      choice: MaskChoice.parse(choice),
+    });
+  },
+  "conversations.maskingRecord": async (b, id, messageId) =>
+    MaskRecord.parse(await b.client.request("GET", `${conv(id)}/messages/${Id.parse(messageId)}/masking`)),
   "conversations.generation": async (b, id) =>
     GenerationState.parse(await b.client.request("GET", `${conv(id)}/generation`)),
   "conversations.stop": async (b, id) => Message.parse(await b.client.request("POST", `${conv(id)}/stop`)),

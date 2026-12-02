@@ -7,10 +7,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from aios_backend.apps.media.models import MediaItem
-from db import outbox
+from db import lookups, outbox
 from db.models import LinkedResource, Project
 
 record_event = outbox.record
+
+
+masking_rules = lookups.masking_rules
 
 
 def get_project(session: Session, project_id: str) -> Project | None:

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import { api } from '@/lib/api'
 import { useStore } from '@/lib/store'
 import { useExtras } from '@/lib/extras'
-import { answerAllowOnce } from '@/lib/allowOnce'
+import { answerAllowOnce, maskPreview, updateAllowOnce } from '@/lib/allowOnce'
 import { pluralise } from '@/lib/format'
 import { isChatResource, resourceForModel, resourceModels } from '@/lib/types'
 import { RESOURCES } from '@/data/resources'
@@ -13,6 +13,9 @@ import { ConfirmDialog, Dialog } from '@/components/ui/overlays'
 import { Button } from '@/components/ui/button'
 import { RadioCard, RadioGroup } from '@/components/ui/fields'
 import { Callout } from '@/components/ui/feedback'
+import { MaskReview } from '@/features/chat/masking/MaskReview'
+import { MaskSummary } from '@/features/chat/masking/MaskSummary'
+import { applyHide, applyPick } from '@/features/chat/masking/choices'
 
 /** Dialogs the store can raise from anywhere: carrying on here when the company server drops, and choosing an AI model when one was removed. */
 export function GlobalDialogs() {
@@ -125,6 +128,49 @@ function AllowOnceDialog() {
   const where = entry ? `, run by ${entry.provider} in ${entry.region.replace(/^Runs in /, '').replace(/\.$/, '')}` : ''
   const sent = prompt?.again ? count : count + 1
   const title = conv?.title ?? 'this conversation'
+  const target = linked?.name ?? entry?.name ?? 'the cloud AI model'
+  const [busy, setBusy] = useState(false)
+  const preview = prompt?.preview ?? null
+
+  // A choice in Review: kept (or sent once), then the preview is asked for again.
+  const refresh = async (sendOnce: string[]) => {
+    if (!prompt) return
+    const next = await maskPreview(prompt.conversation_id, prompt.again, prompt.text, sendOnce)
+    updateAllowOnce({ sendOnce, ...(next && next !== 'failed' && next.applies ? { preview: next } : {}) })
+  }
+
+  if (prompt?.view === 'review' && preview) {
+    return (
+      <MaskReview
+        open
+        preview={preview}
+        target={target}
+        model={name}
+        busy={busy}
+        onPick={async (detail, pick) => {
+          setBusy(true)
+          try {
+            await refresh(await applyPick(prompt.conversation_id, detail, pick, prompt.sendOnce))
+          } finally {
+            setBusy(false)
+          }
+        }}
+        onHide={async (text, always) => {
+          setBusy(true)
+          try {
+            await applyHide(prompt.conversation_id, text, always)
+            await refresh(prompt.sendOnce)
+          } finally {
+            setBusy(false)
+          }
+        }}
+        onBack={() => updateAllowOnce({ view: 'ask' })}
+        onStay={() => answerAllowOnce(false)}
+        onAllow={() => answerAllowOnce(true)}
+      />
+    )
+  }
+
   return (
     <ConfirmDialog
       open={!!prompt}
@@ -137,6 +183,8 @@ function AllowOnceDialog() {
       confirmLabel="Allow once"
       cancelLabel="Stay on this computer"
       onConfirm={() => answerAllowOnce(true)}
-    />
+    >
+      {preview && <MaskSummary preview={preview} target={target} onReview={() => updateAllowOnce({ view: 'review' })} />}
+    </ConfirmDialog>
   )
 }

@@ -9,6 +9,7 @@ import { useCopy } from '@/components/ui/layout'
 import { Button, IconButton } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '@/components/ui/overlays'
 import { Markdown } from './Markdown'
+import { MaskShield } from './masking/MaskShield'
 
 /* A question opens a turn, so it has more room above it than the answer that follows. */
 
@@ -21,6 +22,7 @@ export function UserMessage({ message, highlighted, askedWith }: { message: Mess
         </time>
         <div className="max-w-[min(78%,640px)] whitespace-pre-wrap rounded-xl rounded-br-sm border border-line-soft bg-paper px-4 py-2.5 text-md leading-6 text-ink">{message.content}</div>
       </div>
+      {message.provider === 'resource' && <MaskShield message={message} />}
       {askedWith && askedWith.length > 0 && (
         <ul className="flex max-w-[min(78%,640px)] flex-wrap items-center justify-end gap-1.5" aria-label="Documents this was asked with">
           <li className="text-2xs leading-4 text-ink-50" aria-hidden>

@@ -53,6 +53,13 @@ _OPERATOR_KEYS = {
     "company_base_url",
     "company_model_name",
     "company_context_tokens",
+    # Prompt masking for linked third-party AI models: on unless an operator writes false here
+    # (the only way to switch the whole feature off; single categories are in Settings).
+    "prompt_masking",
+    # What the organisation fixes: categories nobody can switch off or send, and words always
+    # hidden ("Set by your organisation" in Settings).
+    "masking_locked",
+    "masking_hide",
 }
 
 
@@ -89,6 +96,11 @@ class Settings:
     # company.json, which ``aios-backend company set`` writes and the backend follows while it
     # runs (G-06). None while operator.json decides, and in tests. Never holds a key.
     company_file: Path | None = None
+    # Prompt masking for linked third-party AI models; off only through operator.json.
+    prompt_masking: bool = True
+    # The organisation's fixed masking choices (operator.json): locked categories, hidden words.
+    masking_locked: tuple[str, ...] = ()
+    masking_hide: tuple[str, ...] = ()
     # Paths reachable without the token. Empty in the shipped app.
     public_paths: frozenset[str] = frozenset()
     docs_enabled: bool = False
@@ -155,6 +167,27 @@ def company_from_file(path: Path) -> dict[str, Any]:
     }
 
 
+def masking_from_file(path: Path) -> dict[str, Any]:
+    """``{"prompt_masking": False}`` when an operator switched prompt masking off in ``path``;
+    empty otherwise (masking stays on), also for a missing, unreadable or unexpected file."""
+    try:
+        data = json.loads(path.read_text("utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or not set(data) <= _OPERATOR_KEYS:
+        return {}
+    out: dict[str, Any] = {"prompt_masking": False} if data.get("prompt_masking") is False else {}
+    locked = data.get("masking_locked")
+    if isinstance(locked, list):
+        out["masking_locked"] = tuple(str(c) for c in locked if isinstance(c, str))[:40]
+    hide = data.get("masking_hide")
+    if isinstance(hide, list):
+        out["masking_hide"] = tuple(
+            " ".join(t.split()) for t in hide if isinstance(t, str) and 0 < len(t.strip()) <= 200
+        )[:500]
+    return out
+
+
 def with_company(settings: Settings, path: Path | None) -> Settings:
     """Turn the Company provider on from ``company.json`` (G-06), and follow that file while the
     backend runs. When ``operator.json`` already switched Company on, the operator decides and
@@ -200,6 +233,7 @@ def load(profile: Profile | str | None = None) -> Settings:
                 recovery_pkg=paths.recovery_pkg(),
                 models_dir=_models_dir(),
                 **company_from_file(paths.operator_file()),
+                **masking_from_file(paths.operator_file()),
             ),
             company_file(chosen),
         )
@@ -221,6 +255,7 @@ def load(profile: Profile | str | None = None) -> Settings:
                 public_paths=frozenset({"/health", "/docs", "/openapi.json"}),
                 docs_enabled=True,
                 **company_from_file(DEV_DIR / OPERATOR_FILE),
+                **masking_from_file(DEV_DIR / OPERATOR_FILE),
             ),
             company_file(chosen),
         )
