@@ -57,7 +57,7 @@ strict = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["sqlcipher3", "sqlcipher3.*", "openpyxl", "openpyxl.*"]   # ship no type information
+module = ["sqlcipher3", "sqlcipher3.*", "openpyxl", "openpyxl.*", "xx_ent_wiki_sm"]   # ship no type information
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- import boundaries

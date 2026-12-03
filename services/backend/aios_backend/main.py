@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
@@ -42,6 +43,8 @@ from aios_backend.evidence.client import WriterClient
 from aios_backend.local import LocalModels
 from aios_backend.media import MediaSource
 from aios_backend.origin import HuggingFaceOrigin
+from aios_backend.privacy import entities as privacy_entities
+from aios_backend.privacy import rules as privacy_rules
 from aios_backend.routes import VERSION
 from aios_backend.routes import router as system_router
 from aios_backend.runtime import Generations
@@ -162,6 +165,17 @@ def create_app(
     their origin (backend.exe, ``aios-backend serve``); seams passed explicitly still win.
     """
     database = db or Database(settings)
+    # Prompt masking (linked third-party models): off only through operator.json.
+    privacy_rules.ENABLED = settings.prompt_masking
+    privacy_rules.ORG_LOCKED = frozenset(
+        c for c in settings.masking_locked if c in privacy_rules.SWITCHABLE
+    )
+    privacy_rules.ORG_HIDE = settings.masking_hide
+    if local and settings.prompt_masking:
+        # Load the names-and-companies model now, so the first message does not wait for it.
+        threading.Thread(
+            target=privacy_entities.warm, name="aios-masking-warm", daemon=True
+        ).start()
     components = Components()
     local_models: LocalModels | None = None
     engine = EngineManager(

@@ -52,7 +52,7 @@ export function KnowledgeButton({ conversationId, disabled, onCompanyServer }: {
           disabled={disabled}
           aria-label={count ? `Use my knowledge. ${pluralise(count, 'document')} chosen.` : 'Use my knowledge'}
           className={cn(
-            'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors duration-(--duration-micro) hover:bg-ink-6 hover:text-ink disabled:cursor-not-allowed disabled:opacity-60 data-[state=open]:bg-ink-6 data-[state=open]:text-ink',
+            'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors duration-(--duration-micro) hover:bg-ink-6 hover:text-ink disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent data-[state=open]:bg-ink-6 data-[state=open]:text-ink',
             count ? 'text-green-dark' : 'text-ink-soft',
           )}
         >

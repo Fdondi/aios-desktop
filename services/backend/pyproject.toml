@@ -24,7 +24,15 @@ dependencies = [
     "python-docx>=1.1",
     "openpyxl>=3.1",
     "python-pptx>=1.0",
+    # Prompt masking, layer B: names, companies and places, on this computer (MIT). The model is
+    # the multilingual WikiNER one (English, Italian and more, MIT, 40 MB); the Italian
+    # it_core_news models are CC BY-NC-SA (no commercial use) and must not be added.
+    "spacy>=3.8,<3.9",
+    "xx-ent-wiki-sm @ https://github.com/explosion/spacy-models/releases/download/xx_ent_wiki_sm-3.8.0/xx_ent_wiki_sm-3.8.0-py3-none-any.whl",
 ]
+
+[tool.hatch.metadata]
+allow-direct-references = true  # the spaCy model wheel is published on GitHub, not PyPI
 
 [project.optional-dependencies]
 build = ["pyinstaller>=6.11"]

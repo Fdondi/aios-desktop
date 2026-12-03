@@ -3,7 +3,7 @@
  * who did what, where, and when. The underlying record is unchanged;
  * "Verification details" shows it in full.
  */
-import type { Conversation, EvidenceEvent, InstalledModel, Project } from './types'
+import { resourceForModel, type Conversation, type EvidenceEvent, type InstalledModel, type Project } from './types'
 import { CATALOGUE } from '@/data/catalogue'
 import { formatBytes, pluralise } from './format'
 import { sizeWord } from './words'
@@ -103,7 +103,10 @@ export function describeEvent(e: EvidenceEvent, l: ActivityLookups): ActivityLin
       const asked = p.regenerate ? 'Asked the same question again' : started ? (conversation ? `Started \u201c${conversation}\u201d and asked a question` : 'Started a conversation and asked a question') : 'Asked a question'
       if (p.status === 'stopped') return { ...base, kind: 'questions', what: `${asked}, then stopped the answer part-way`, about: conversation }
       const outcome = p.status === 'partial' ? 'The answer was cut off and saved as far as it got' : p.regenerate ? `${ai} gave a new answer` : `${ai} answered`
-      return { ...base, kind: 'questions', what: `${asked}. ${outcome}`, about: conversation }
+      // Prompt masking: counts only, never the values ("4 details hidden when sent to Claude").
+      const hidden = e.provider === 'resource' ? maskedCount(p) : 0
+      const masked = hidden > 0 ? `. ${hidden} ${hidden === 1 ? 'detail' : 'details'} hidden when sent to ${cloudName(p.model_id)}` : ''
+      return { ...base, kind: 'questions', what: `${asked}. ${outcome}${masked}`, about: conversation }
     }
     case 'refusal':
       return { ...base, kind: 'questions', who: 'AIOS', what: 'Did not send a message to the AI because it was too long', about: conversation }
@@ -228,4 +231,15 @@ export function exampleLines(): ActivityLine[] {
     stand(-4, 'refusal', { actor: 'app', provider: 'local' }),
   ]
   return events.map((e) => ({ ...describeEvent(e, lookups), about: undefined }))
+}
+
+/** How many private details a send hid from a cloud model (``masked_<kind>`` counts; ages are only rounded). */
+function maskedCount(payload: Record<string, unknown>): number {
+  return Object.entries(payload).reduce((n, [key, value]) => (key.startsWith('masked_') && key !== 'masked_age' && typeof value === 'number' ? n + value : n), 0)
+}
+
+/** "Claude": the linked resource that answers with this model, if it is still linked. */
+function cloudName(modelId: unknown): string {
+  const id = typeof modelId === 'string' ? modelId : null
+  return resourceForModel(useExtras.getState().linkedResources, id)?.name ?? 'the cloud AI model'
 }

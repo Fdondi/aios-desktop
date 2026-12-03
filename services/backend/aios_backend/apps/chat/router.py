@@ -3,7 +3,7 @@
 from fastapi import APIRouter, status
 from fastapi.responses import StreamingResponse
 
-from aios_backend.apps.chat import service
+from aios_backend.apps.chat import masking, service
 from aios_backend.apps.chat.answers import Answers
 from aios_backend.apps.chat.schemas import (
     ContinueIn,
@@ -13,6 +13,10 @@ from aios_backend.apps.chat.schemas import (
     ConversationPatch,
     Exchange,
     GenerationOut,
+    MaskChoiceIn,
+    MaskPreviewIn,
+    MaskPreviewOut,
+    MaskRecordOut,
     MessageOut,
     ProviderChange,
     ProvidersStatus,
@@ -120,6 +124,7 @@ def send(
         body.text,
         body.knowledge_ids,
         allowed=body.allowed,
+        send_once=body.send_once,
     )
 
 
@@ -146,6 +151,7 @@ def send_stream(
         body.text,
         body.knowledge_ids,
         allowed=body.allowed,
+        send_once=body.send_once,
     )
     return StreamingResponse(frames, media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -170,6 +176,7 @@ def regenerate(
         conversation_id,
         allowed=allowed,
         knowledge_ids=body.knowledge_ids if body else None,
+        send_once=body.send_once if body else None,
     )
 
 
@@ -196,6 +203,7 @@ def regenerate_stream(
         conversation_id,
         allowed=allowed,
         knowledge_ids=body.knowledge_ids if body else None,
+        send_once=body.send_once if body else None,
     )
     return StreamingResponse(frames, media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -246,6 +254,33 @@ def continue_locally(
         body.partial_message_id,
         body.text,
     )
+
+
+@router.post(
+    "/conversations/{conversation_id}/masking/preview",
+    summary="What a send, Ask again or move would send to a cloud model, with what is hidden",
+)
+def masking_preview(
+    conversation_id: str, body: MaskPreviewIn, session: DbSession
+) -> MaskPreviewOut:
+    return service.masking_preview(session, conversation_id, body)
+
+
+@router.put(
+    "/conversations/{conversation_id}/masking/choices",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Always send a detail in this conversation, or hide it (Hide this)",
+)
+def masking_choice(conversation_id: str, body: MaskChoiceIn, session: DbSession) -> None:
+    service.masking_choice(session, conversation_id, body.value, body.choice)
+
+
+@router.get(
+    "/conversations/{conversation_id}/messages/{message_id}/masking",
+    summary="What a message looked like when it went to a cloud model",
+)
+def masking_record(conversation_id: str, message_id: str, session: DbSession) -> MaskRecordOut:
+    return masking.record_out(session, conversation_id, message_id)
 
 
 @router.get("/providers/status", summary="Whether Local and Company can answer now")

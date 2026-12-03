@@ -7,6 +7,7 @@ It is read-only here: nothing in the backend can add a host.
 
 import os
 import re
+import uuid
 import zipfile
 from collections.abc import Callable
 from datetime import datetime
@@ -16,21 +17,26 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from aios_backend import linked_config as linked
-from aios_backend import net
+from aios_backend import net, privacy
 from aios_backend.apps.settings import repository as repo
 from aios_backend.apps.settings.schemas import (
     AllowlistEntry,
     DataPaths,
     Licence,
+    MaskingCategory,
+    MaskingOut,
+    MaskingTermOut,
     SettingsOut,
     SupportBundleOut,
     SystemInfo,
     UpdateAvailable,
 )
 from aios_backend.config import APP_VERSION, Settings
-from aios_backend.errors import AppError
+from aios_backend.errors import AppError, not_found
+from aios_backend.privacy import rules as privacy_rules
 from aios_backend.voice import languages as voice_languages
 from db.base import utcnow
+from db.models import MaskingTerm
 
 EDITABLE = (
     "update_check",
@@ -208,3 +214,106 @@ def info(settings: Settings) -> SystemInfo:
         ),
         licences=[Licence(name=n, role=r, licence=lic) for n, r, lic in LICENCES],
     )
+
+
+# ------------------------------------------------------------------ prompt masking
+def masking(session: Session, enabled: bool = True) -> MaskingOut:
+    """Which kinds of private detail are hidden from linked third-party AI models. Passwords and
+    secrets are always hidden; company names, places, health details and ages are not unless
+    switched on; the rest are hidden by default. What the organisation locked (operator.json) is
+    always hidden too. ``enabled``: the operator's switch."""
+    row = repo.load(session)
+    off = _masking_off(row.masking_off)
+    health = row.masking_health_check
+    org = privacy_rules.ORG_LOCKED
+    return MaskingOut(
+        categories=[
+            MaskingCategory(
+                id=c,
+                on=c in privacy.LOCKED or c in org or c not in off,
+                locked=c in privacy.LOCKED or c in org,
+                group="always_hidden"
+                if c in privacy.LOCKED
+                else "off"
+                if c in privacy_rules.DEFAULT_OFF
+                else "default",
+                by_organisation=c in org and c not in privacy.LOCKED,
+            )
+            for c in privacy.SWITCHABLE
+        ],
+        health_check=health if health in privacy.HEALTH_CHECK_MODES else "off",
+        enabled=enabled,
+        organisation_hide=list(privacy_rules.ORG_HIDE),
+    )
+
+
+def _masking_off(stored: str | None) -> set[str]:
+    """The categories switched off: the defaults while nothing is saved; "-" is a saved empty
+    choice (everything on)."""
+    if stored is None:
+        return set(privacy_rules.DEFAULT_OFF)
+    return {c for c in stored.split(",") if c and c != "-"}
+
+
+def update_masking(
+    session: Session,
+    changes: dict[str, bool],
+    health_check: str | None = None,
+    enabled: bool = True,
+) -> MaskingOut:
+    unknown = [c for c in changes if c not in privacy.SWITCHABLE]
+    if unknown:
+        raise AppError("masking_category_unknown", 400)
+    locked = privacy.LOCKED | privacy_rules.ORG_LOCKED
+    if any(c in locked and not on for c, on in changes.items()):
+        raise AppError("masking_category_locked", 400)
+    row = repo.load(session)
+    off = _masking_off(row.masking_off)
+    for category, on in changes.items():
+        (off.discard if on else off.add)(category)
+    row.masking_off = ",".join(c for c in privacy.SWITCHABLE if c in off) or "-"
+    if health_check is not None:
+        row.masking_health_check = health_check
+    repo.save(session)
+    return masking(session, enabled)
+
+
+def _term_out(row: MaskingTerm) -> MaskingTermOut:
+    return MaskingTermOut(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        term=row.term,
+        kind="hide" if row.kind == "hide" else "allow",
+        created_at=row.created_at,
+    )
+
+
+def masking_terms(session: Session, workspace_id: str) -> list[MaskingTermOut]:
+    if not repo.workspace_exists(session, workspace_id):
+        raise not_found("workspace")
+    return [_term_out(r) for r in repo.masking_terms(session, workspace_id)]
+
+
+def add_masking_term(session: Session, workspace_id: str, term: str, kind: str) -> MaskingTermOut:
+    """A word this workspace always hides (``hide``) or never hides (``allow``). The word is kept
+    only in chats.db; it is never logged."""
+    if not repo.workspace_exists(session, workspace_id):
+        raise not_found("workspace")
+    clean = " ".join(term.split())
+    if not clean:
+        raise AppError("masking_term_empty", 400)
+    if any(
+        r.kind == kind and r.term.casefold() == clean.casefold()
+        for r in repo.masking_terms(session, workspace_id)
+    ):
+        raise AppError("masking_term_exists", 409)
+    row = MaskingTerm(id=str(uuid.uuid4()), workspace_id=workspace_id, kind=kind, term=clean)
+    repo.add_masking_term(session, row)
+    return _term_out(row)
+
+
+def delete_masking_term(session: Session, workspace_id: str, term_id: str) -> None:
+    row = repo.masking_term(session, term_id)
+    if row is None or row.workspace_id != workspace_id:
+        raise not_found("masking_term")
+    repo.delete_masking_term(session, row)

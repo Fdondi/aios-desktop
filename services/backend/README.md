@@ -122,6 +122,37 @@ event are saved together or not at all. The body may only hold ids, enum values,
 counts and flags: a string with spaces or over 128 characters is refused. The evidence writer
 drains the outbox, chains and signs the events, and sets `seq`; while it is down events stay pending.
 
+### Prompt masking (`aios_backend/privacy/`)
+
+Before a conversation or a video prompt goes to a linked third-party model (Claude, ChatGPT,
+Gemini, Hunyuan via fal.ai, ...), private details become numbered placeholders (`[EMAIL_1]`,
+`[PERSON_1]`) and the answer gets the real values back as it streams. The company server and the
+local model are never masked. Everything runs on this computer.
+
+| Layer | What | Where |
+| --- | --- | --- |
+| A | Patterns with checks: email, phone, IBAN (mod-97), card (Luhn), bank account, IDs, passwords, API keys, IP, URLs with credentials, date of birth, street addresses, health terms; ages are generalised | `detect.py` |
+| B | Names, companies and places: spaCy `xx_ent_wiki_sm` (MIT, multilingual; countries kept) | `entities.py` |
+| C | Always-hide and never-hide words per workspace (`masking_terms`, `/workspaces/{id}/masking-terms`) | `rules.py`, settings app |
+| D | Health details named by the local model; off unless switched on (`health_check`) | `apps/chat/service.py` |
+
+- One entry point in chat (`_outgoing`): new message, history, Ask again, a moved conversation and
+  the background summary all pass through it. If masking fails, nothing is sent
+  (`masking_failed`, 422).
+- A conversation keeps its placeholders (`[PERSON_1]` stays the same person), the person's
+  choices (send once, always send here, Hide this) and a record of what each sent message looked
+  like, in chats.db only (`masking_values`, `masking_records`; `apps/chat/masking.py`). They are
+  never logged or sent. Logs, evidence and Activity hold counts only (`masked_<category>`).
+- Before sending, `POST /conversations/{id}/masking/preview` shows what the model will receive
+  (the line under the message box, Allow once, Review and the move question).
+- Settings: `/settings/masking` switches categories (passwords and secrets cannot be switched
+  off; company names, places, health details and ages are off until switched on) and the health
+  check (`off` / `restricted` / `all`). The whole feature is off only when an operator writes
+  `"prompt_masking": false` in `operator.json`; `masking_locked` and `masking_hide` there fix
+  categories and words for everyone. Perplexity keeps names, companies and places (its web search
+  needs them).
+- Do not add spaCy's Italian `it_core_news` models: they are CC BY-NC-SA (no commercial use).
+
 ### Keys
 
 | Key | Where it lives |
@@ -174,9 +205,9 @@ Remove-Item Env:AIOS_ENV                     # back to dev
 | `uv run aios-backend openapi` | Writes `contracts/local-api/openapi.json`; `--check` fails if it is out of date (CI) |
 | `uv run aios-backend company set` | Saves the Company AI server address and model (default: DeepSeek), asks for the key and tests the server; `--no-check` skips the test |
 | `uv run aios-backend company key` / `check` / `clear` | Stores only the key; checks the server answers; removes the address and the key |
-| `uv run aios-backend resource key --id <resource>` | Stores the operator's API key for a linked resource (default `deepseek-v4`) after the provider accepts it (`--no-check` skips that); the person then presses Link on the Resources page |
 | `uv run aios-backend resource models --id <resource>` | Lists the model names a key can use there (`*` = one AIOS offers); the key is not stored |
 | `uv run aios-backend resource price --id <resource> --in <n> --out <n>` | What the company charges per million tokens read and written (`--per-second` for a video resource, `--model` for one model, `--clear` to count tokens only); the resource must be linked first |
+| `uv run aios-backend resource key --id <resource>` | Stores the operator's API key for a linked resource (default `deepseek-v4`) after the provider accepts it (`--no-check` skips that); the person then presses Link on the Resources page |
 | `uv run aios-backend resource clear --id <resource>` | Removes the operator's stored key (a link the person made keeps its own key) |
 | `uv run aios-backend rebuild-search` | Rebuilds the full-text search index from the messages |
 | `pnpm check:py` | Lock file, ruff, import rules, mypy, OpenAPI file, contract vectors, Python tests |

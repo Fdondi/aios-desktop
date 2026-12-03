@@ -14,20 +14,25 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from aios_backend import linked_config as linked
-from aios_backend import retrieval
+from aios_backend import privacy, retrieval
+from aios_backend.apps.chat import masking as masking_service
 from aios_backend.apps.chat import repository as repo
 from aios_backend.apps.chat.answers import AnswerSource, ModelInfo
+from aios_backend.apps.chat.masking import Masking
 from aios_backend.apps.chat.schemas import (
     CompanyStatus,
     ContinueOut,
     ConversationOut,
     Exchange,
     GenerationOut,
+    MaskPreviewIn,
+    MaskPreviewOut,
     MessageOut,
     ProviderMoveOut,
     ProvidersStatus,
@@ -35,6 +40,7 @@ from aios_backend.apps.chat.schemas import (
 )
 from aios_backend.config import Settings
 from aios_backend.errors import AppError, not_found
+from aios_backend.privacy import rules as _masking_rules
 from aios_backend.runtime import STOP_WAIT_SECONDS, Busy, Generation, Generations
 from aios_common.canonical import b64url, jcs, tagged_hash
 from aios_common.logging import get_logger, log_event
@@ -133,6 +139,152 @@ def _sent(
     return list(prepare(provider, messages)) if callable(prepare) else messages
 
 
+HEALTH_CHECK_PROMPT = (
+    "Find every word or short phrase in the text that reveals someone's health: an illness, "
+    "condition, symptom, injury, treatment, medication, disability or pregnancy. Reply with a "
+    "JSON array of the exact phrases as they appear in the text, and nothing else. Reply [] if "
+    "there are none."
+)
+HEALTH_CHECK_CHARS = 12_000  # the newest part of the conversation the local model reads
+HEALTH_PHRASE_CHARS = 80
+# The longest the person waits for the health check; past it the other layers still mask.
+HEALTH_CHECK_SECONDS = 20.0
+
+HealthReader = Callable[[list[dict[str, str]]], tuple[str, ...]]
+
+
+def _policy(
+    session: Session,
+    conv: Conversation,
+    answers: AnswerSource | None = None,
+    *,
+    first: str | None = None,
+    send_once: list[str] | None = None,
+) -> Masking:
+    """Prompt masking for this conversation (``masking.rules``): Settings, the workspace's lists,
+    the organisation's, the person's choices in this conversation and what they send this time
+    (``send_once``), with the conversation's placeholders. ``first``: the new message, numbered
+    first. The local-model health check is added when it applies to the project (off unless an
+    operator switched it on)."""
+    project = repo.get_project(session, conv.project_id)
+    _off, _hide, _allow, mode = repo.masking_rules(
+        session, project.workspace_id if project else None
+    )
+    health = None
+    rules = masking_service.rules(session, conv, send_once=send_once or ())
+    if (
+        answers is not None
+        and "HEALTH" not in rules.off
+        and privacy.health_check_applies(mode, project.classification if project else None)
+    ):
+        health = lambda sent: _health_details(session, answers, conv, sent)  # noqa: E731
+    return masking_service.for_request(
+        session, conv, health, first=first, send_once=send_once or ()
+    )
+
+
+def _health_details(
+    session: Session, answers: AnswerSource, conv: Conversation, sent: list[dict[str, str]]
+) -> tuple[str, ...]:
+    """Layer D: the local model (on this computer) names the health details in the conversation;
+    they are masked as HEALTH on top of the term list. Only phrases that really are in the text
+    are used, so the model cannot add anything. Without a local model, or if it fails, the other
+    layers still apply."""
+    text = "\n\n".join(m["content"] for m in sent if m.get("role") in ("user", "assistant"))
+    if not text.strip():
+        return ()
+    try:
+        _, info = _local_model(session, answers, conv)
+        request = [
+            {"role": "system", "content": HEALTH_CHECK_PROMPT},
+            {"role": "user", "content": text[-HEALTH_CHECK_CHARS:]},
+        ]
+        reply = _capped(
+            _within(answers.answer("local", info.model_id, request), HEALTH_CHECK_SECONDS)
+        )
+    except TimeoutError:
+        log_event(log, "health_check_timeout")
+        return ()
+    except Exception:
+        log_event(log, "health_check_unavailable")
+        return ()
+    found = _phrases(reply)
+    folded = text.casefold()
+    kept = tuple(p for p in found if p.casefold() in folded)
+    log_event(log, "health_check_done", found=len(kept))
+    return kept
+
+
+def _within(chunks: Iterator[str], seconds: float) -> Iterator[str]:
+    """The chunks, until ``seconds`` have passed: then the request is closed (the engine stops)
+    and ``TimeoutError`` is raised."""
+    deadline = time.monotonic() + seconds
+    try:
+        for chunk in chunks:
+            yield chunk
+            if time.monotonic() > deadline:
+                raise TimeoutError
+    finally:
+        close = getattr(chunks, "close", None)
+        if close is not None:
+            close()
+
+
+def _phrases(reply: str) -> list[str]:
+    """The JSON array of phrases in the local model's reply; anything else gives nothing."""
+    start, end = reply.find("["), reply.rfind("]")
+    if start < 0 or end <= start:
+        return []
+    try:
+        data = json.loads(reply[start : end + 1])
+    except ValueError:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [
+        p.strip() for p in data if isinstance(p, str) and 2 < len(p.strip()) <= HEALTH_PHRASE_CHARS
+    ]
+
+
+def _outgoing(
+    answers: AnswerSource,
+    provider: str,
+    messages: list[dict[str, str]],
+    masking: Masking | None = None,
+) -> tuple[list[dict[str, str]], privacy.Masked | None]:
+    """What goes out, and the table to restore the answer with. A linked third-party model gets
+    every message masked (prompt masking): system prompt, history, earlier answers and the new
+    message, so Ask again and a conversation moved there are masked too. The company server and
+    the local model get ``_sent`` unchanged. If masking fails, nothing is sent (fail closed)."""
+    sent = _sent(answers, provider, messages)
+    if provider != "resource":
+        return sent, None
+    try:
+        rules = masking.rules if masking is not None else None
+        if masking is not None and masking.health is not None and _masking_rules.ENABLED:
+            rules = replace(masking.rules, health=masking.health(sent))
+        if masking is not None:
+            masked = privacy.mask(sent, rules, table=masking.table, first=masking.first)
+            if masking.remember is not None:
+                masking.remember(masked)
+        else:
+            masked = privacy.mask(sent, rules)
+    except Exception as exc:
+        log_event(log, "masking_failed")
+        raise AppError("masking_failed", 422) from exc
+    if masked.counts:
+        log_event(log, "prompt_masked", **{k.lower(): n for k, n in sorted(masked.counts.items())})
+    return masked.messages, masked
+
+
+def _masked_field(masked: privacy.Masked | None) -> dict[str, int]:
+    """Optional event fields: how many details of each kind were hidden, counts only
+    (AC-PM-06), as ``masked_<category>``. Absent when nothing was masked."""
+    if masked is None:
+        return {}
+    return {f"masked_{k.lower()}": n for k, n in sorted(masked.counts.items())}
+
+
 def _commitment(tag: str, data: bytes) -> tuple[str, str]:
     """(nonce for chats.db, commitment for evidence). A fresh 32-byte nonce every time."""
     nonce = secrets.token_bytes(32)
@@ -161,9 +313,11 @@ def message_out(session: Session, messages: list[Message]) -> list[MessageOut]:
     seqs = repo.evidence_seqs(
         session, [m.evidence_outbox_id for m in messages if m.evidence_outbox_id]
     )
+    hidden = masking_service.counts(session, messages)
     out = []
     for m in messages:
         seq = seqs.get(m.evidence_outbox_id) if m.evidence_outbox_id else None
+        shown = hidden.get(m.id)
         out.append(
             MessageOut.model_validate(
                 {
@@ -171,6 +325,8 @@ def message_out(session: Session, messages: list[Message]) -> list[MessageOut]:
                     "evidence_pending": m.evidence_outbox_id is not None and seq is None,
                     "evidence_seq": seq,
                     "previous_versions": json.loads(m.previous_versions or "[]"),
+                    "hidden": shown[0] if shown else None,
+                    "sent_as_is": shown[1] if shown else None,
                 }
             )
         )
@@ -390,23 +546,41 @@ def _produce(
     context: list[dict[str, str]],
     generation: Generation,
     on_chunk: Callable[[str], None] | None = None,
+    masked: privacy.Masked | None = None,
 ) -> tuple[str, str, tuple[int, int] | None]:
     """Collect the answer. Returns (text, status, usage): status is complete, stopped, partial or
-    error; usage is the engine's own (prompt, completion) token counts when it reported them."""
+    error; usage is the engine's own (prompt, completion) token counts when it reported them.
+    With ``masked``, placeholders in the answer become the real values as it streams, so the
+    person sees, and chats.db keeps, the real answer."""
     parts: list[str] = []
+    restorer = masked.stream() if masked is not None and masked.table else None
+
+    def emit(text: str) -> None:
+        generation.phase = "streaming"
+        parts.append(text)
+        generation.text += text
+        if on_chunk is not None:
+            on_chunk(text)
+
+    def rest() -> None:
+        if restorer is not None and (tail := restorer.flush()):
+            emit(tail)
+
     chunks = answers.answer(provider, info.model_id, context)
     try:
         for chunk in chunks:
             if generation.cancel.is_set():
+                rest()
                 return "".join(parts), "stopped", None
-            generation.phase = "streaming"
-            parts.append(chunk)
-            generation.text += chunk
-            if on_chunk is not None:
-                on_chunk(chunk)
+            if restorer is None:
+                emit(chunk)
+            elif text := restorer.feed(chunk):
+                emit(text)
+        rest()
         status = "stopped" if generation.cancel.is_set() else "complete"
         return "".join(parts), status, _usage(chunks)
     except Exception:
+        rest()
         return "".join(parts), "partial" if parts else "error", None
     finally:
         close = getattr(chunks, "close", None)
@@ -448,9 +622,11 @@ def _finish(
     status: str,
     regenerate: bool,
     usage: tuple[int, int] | None = None,
+    masked: privacy.Masked | None = None,
 ) -> None:
     """Store the answer and queue the content-free ``inference_completed`` event. ``context`` is
-    what was sent (``_sent``); ``usage`` the engine's token counts, else an estimate."""
+    what was sent (``_outgoing``); ``usage`` the engine's token counts, else an estimate;
+    ``masked`` adds how many details of each kind were hidden (counts only, never values)."""
     assistant.content = content
     assistant.status = status
     assistant.model_id = info.model_id
@@ -477,13 +653,14 @@ def _finish(
             "conversation_id": conv.id,
             "message_id": assistant.id,
             "provider": conv.current_provider,
-            "model_id": info.model_id,
+            "model_id": evidence_model_id(info.model_id),
             "input_commitment": input_commitment,
             "output_commitment": output_commitment,
             "tokens_in": assistant.prompt_tokens,
             "tokens_out": assistant.completion_tokens,
             "status": EVIDENCE_STATUS[status],
             "regenerate": regenerate,
+            **_masked_field(masked),
         },
     )
     assistant.evidence_outbox_id = event.id
@@ -505,12 +682,21 @@ def _generate(
     assistant: Message,
     context: list[dict[str, str]],
     regenerate: bool,
+    asked: tuple[str, str] | None = None,
+    send_once: list[str] | None = None,
 ) -> MessageOut:
-    """Produce and store a whole answer in this request. Stop can end it early."""
+    """Produce and store a whole answer in this request. Stop can end it early. ``asked``: the
+    person's message (id, text), numbered first and recorded when it goes to a cloud model."""
     generation = _begin(generations, conv, assistant.id)
     result: MessageOut | None = None
     try:
-        sent = _sent(answers, conv.current_provider, context)
+        # Masked before anything is stored: if masking fails, the message is not kept or sent.
+        masking = _policy(
+            session, conv, answers, first=asked[1] if asked else None, send_once=send_once
+        )
+        sent, masked = _outgoing(answers, conv.current_provider, context, masking)
+        if masked is not None and asked is not None:
+            masking_service.record(session, conv, asked[0], asked[1], masking)
         assistant.status = "partial"  # what is left if the process stops mid-answer
         session.commit()
 
@@ -519,9 +705,15 @@ def _generate(
             session.commit()
 
         content, status, usage = _produce(
-            answers, info, conv.current_provider, sent, generation, _saver(save, generation)
+            answers,
+            info,
+            conv.current_provider,
+            sent,
+            generation,
+            _saver(save, generation),
+            masked,
         )
-        _finish(session, info, conv, assistant, sent, content, status, regenerate, usage)
+        _finish(session, info, conv, assistant, sent, content, status, regenerate, usage, masked)
         result = message_out(session, [assistant])[0]
         session.commit()  # stored before the summary job reads the conversation
         sessions = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
@@ -687,11 +879,15 @@ def _summarise(
         {"role": "system", "content": SUMMARY_INSTRUCTION},
         {"role": "user", "content": transcript},
     ]
-    messages = _sent(answers, conv.current_provider, messages)
     try:
+        messages, masked = _outgoing(
+            answers, conv.current_provider, messages, _policy(session, conv, answers)
+        )
         text = _capped(answers.answer(conv.current_provider, info.model_id, messages))
     except Exception:
         return None
+    if masked is not None:
+        text = masked.restore(text)  # the summary is kept with the real values, like answers
     if not text:
         return None
     summary = Summary(
@@ -718,7 +914,7 @@ def _summarise(
             "conversation_id": conv.id,
             "message_id": summary.id,
             "provider": conv.current_provider,
-            "model_id": info.model_id,
+            "model_id": evidence_model_id(info.model_id),
             "input_commitment": input_commitment,
             "output_commitment": output_commitment,
             "tokens_in": sum(estimate_tokens(m["content"]) for m in messages),
@@ -726,6 +922,7 @@ def _summarise(
             "status": "ok",
             "regenerate": False,
             "purpose": "summary",
+            **_masked_field(masked),
         },
     )
     session.flush()
@@ -865,6 +1062,22 @@ def _new_exchange(
     return user, assistant, [*earlier, {"role": "user", "content": asked}]
 
 
+# What the evidence outbox accepts (db.outbox): an id that already fits is recorded unchanged.
+_OUTBOX_SAFE = re.compile(r"[A-Za-z0-9_.:+\-]{1,128}")
+
+
+def evidence_model_id(model_id: str) -> str:
+    """A model id the evidence record can hold. Every id that could be recorded before is kept
+    exactly as it is. Only an id the outbox would refuse, such as a provider's own name with a
+    "/" ("perplexity/sonar"), is written in the Evidence Wire Format v1 form: lower case, other
+    characters as "-". The provider is always sent its own name; the input commitment covers that
+    name exactly as sent."""
+    if _OUTBOX_SAFE.fullmatch(model_id):
+        return model_id
+    value = re.sub(r"[^a-z0-9._-]", "-", model_id.lower()).lstrip("._-")[:64]
+    return value if re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,63}", value) else "unknown"
+
+
 def _message_common(conv: Conversation, info: ModelInfo) -> dict[str, str]:
     return {
         "conversation_id": conv.id,
@@ -891,6 +1104,7 @@ def send(
     text: str,
     knowledge_ids: list[str] | None = None,
     allowed: bool = False,
+    send_once: list[str] | None = None,
 ) -> Exchange:
     conv = _conversation(session, conversation_id)
     clean = _clean(text)
@@ -904,7 +1118,18 @@ def send(
     user, assistant, context = _new_exchange(
         session, answers, conv, info, clean, knowledge_ids, count
     )
-    assistant_out = _generate(session, answers, generations, info, conv, assistant, context, False)
+    assistant_out = _generate(
+        session,
+        answers,
+        generations,
+        info,
+        conv,
+        assistant,
+        context,
+        False,
+        (user.id, clean),
+        send_once,
+    )
     return Exchange(user=message_out(session, [user])[0], assistant=assistant_out)
 
 
@@ -958,6 +1183,7 @@ def regenerate(
     conversation_id: str,
     allowed: bool = False,
     knowledge_ids: list[str] | None = None,
+    send_once: list[str] | None = None,
 ) -> Exchange:
     """Answer the last question again; the old answer is kept in ``previous_versions`` (A-03).
     ``knowledge_ids``: the documents to ask it with again (those chosen in the composer)."""
@@ -970,7 +1196,19 @@ def regenerate(
         raise AppError("busy", 409)
     context = _again_context(session, answers, info, conv, earlier, knowledge_ids)
     _keep_previous_version(last)
-    assistant_out = _generate(session, answers, generations, info, conv, last, context, True)
+    question = next((m for m in reversed(earlier) if m.role == "user"), None)
+    assistant_out = _generate(
+        session,
+        answers,
+        generations,
+        info,
+        conv,
+        last,
+        context,
+        True,
+        (question.id, question.content) if question is not None else None,
+        send_once,
+    )
     return Exchange(user=None, assistant=assistant_out)
 
 
@@ -989,11 +1227,13 @@ def _stream(
     conversation_id: str,
     assistant_id: str,
     provider: str,
-    context: list[dict[str, str]],
+    sent: list[dict[str, str]],
+    masked: privacy.Masked | None,
     regenerate: bool,
     started: dict[str, object],
 ) -> Iterator[str]:
-    """Generate in a worker thread; the response streams what it produces.
+    """Generate in a worker thread; the response streams what it produces. ``sent`` is what
+    goes out (``_outgoing``, masked for a linked model before the stream starts).
 
     The answer is stored even if the client goes away mid-way, so nothing is lost.
     """
@@ -1022,9 +1262,8 @@ def _stream(
     def work() -> None:
         result: MessageOut | None = None
         try:
-            sent = _sent(answers, provider, context)
             content, status, usage = _produce(
-                answers, info, provider, sent, generation, on_chunk_and_save
+                answers, info, provider, sent, generation, on_chunk_and_save, masked
             )
             with db.session() as session:
                 conv = repo.get_conversation(session, conversation_id)
@@ -1032,7 +1271,9 @@ def _stream(
                 if conv is None or assistant is None:
                     events.put(("error", {"error": "conversation_not_found"}))
                     return
-                _finish(session, info, conv, assistant, sent, content, status, regenerate, usage)
+                _finish(
+                    session, info, conv, assistant, sent, content, status, regenerate, usage, masked
+                )
                 result = message_out(session, [assistant])[0]
                 session.commit()
             _refresh_later(db.session, answers, generations, conversation_id, info)
@@ -1067,6 +1308,7 @@ def stream_send(
     text: str,
     knowledge_ids: list[str] | None = None,
     allowed: bool = False,
+    send_once: list[str] | None = None,
 ) -> Iterator[str]:
     """Checks run before the stream starts, so they still answer with an HTTP error."""
     with db.session() as session:
@@ -1082,6 +1324,11 @@ def stream_send(
         user, assistant, context = _new_exchange(
             session, answers, conv, info, clean, knowledge_ids, count
         )
+        # Masked before anything is stored: if masking fails, nothing is kept or sent.
+        masking = _policy(session, conv, answers, first=clean, send_once=send_once)
+        sent, masked = _outgoing(answers, conv.current_provider, context, masking)
+        if masked is not None:
+            masking_service.record(session, conv, user.id, clean, masking)
         assistant.status = "partial"  # what is left if the process stops mid-answer
         generation = _begin(generations, conv, assistant.id)
         try:
@@ -1104,7 +1351,8 @@ def stream_send(
         conversation_id,
         assistant.id,
         provider,
-        context,
+        sent,
+        masked,
         False,
         started,
     )
@@ -1118,6 +1366,7 @@ def stream_regenerate(
     conversation_id: str,
     allowed: bool = False,
     knowledge_ids: list[str] | None = None,
+    send_once: list[str] | None = None,
 ) -> Iterator[str]:
     with db.session() as session:
         conv = _conversation(session, conversation_id)
@@ -1128,6 +1377,17 @@ def stream_regenerate(
         if generations.busy():
             raise AppError("busy", 409)
         context = _again_context(session, answers, info, conv, earlier, knowledge_ids)
+        question = next((m for m in reversed(earlier) if m.role == "user"), None)
+        masking = _policy(
+            session,
+            conv,
+            answers,
+            first=question.content if question is not None else None,
+            send_once=send_once,
+        )
+        sent, masked = _outgoing(answers, conv.current_provider, context, masking)
+        if masked is not None and question is not None:
+            masking_service.record(session, conv, question.id, question.content, masking)
         generation = _begin(generations, conv, last.id)
         try:
             _keep_previous_version(last)
@@ -1146,7 +1406,8 @@ def stream_regenerate(
         conversation_id,
         assistant_id,
         provider,
-        context,
+        sent,
+        masked,
         True,
         {"user": None, "assistant_id": assistant_id},
     )
@@ -1285,3 +1546,15 @@ def providers_status(
             checked_at=_now(),
         )
     return ProvidersStatus(local_ready=local, company_enabled=settings.company_ai, company=company)
+
+
+# ------------------------------------------------------------------ prompt masking
+def masking_preview(session: Session, conversation_id: str, body: MaskPreviewIn) -> MaskPreviewOut:
+    conv = _conversation(session, conversation_id)
+    if body.scope == "move" and body.resource_id and not linked.is_linked(body.resource_id):
+        raise AppError("resource_not_linked", 409)
+    return masking_service.preview(session, conv, body)
+
+
+def masking_choice(session: Session, conversation_id: str, value: str, choice: str | None) -> None:
+    masking_service.set_choice(session, _conversation(session, conversation_id), value, choice)

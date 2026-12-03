@@ -92,3 +92,51 @@ class SystemInfo(BaseModel):
     schema_version: int
     data_paths: DataPaths
     licences: list[Licence]
+
+
+# ------------------------------------------------------------------ prompt masking
+class MaskingCategory(BaseModel):
+    """One kind of private detail AIOS hides from linked third-party AI models."""
+
+    id: str  # EMAIL, PHONE, IBAN, ... (the placeholder name)
+    on: bool
+    locked: bool  # passwords and secrets are always masked
+    # always_hidden: never sent; default: hidden unless the person sends one; off: not hidden
+    # unless switched on (company names, places, health, ages).
+    group: Literal["always_hidden", "default", "off"] = "default"
+    # Fixed by the organisation (operator.json): cannot be switched off or sent.
+    by_organisation: bool = False
+
+
+HealthCheck = Literal["off", "restricted", "all"]
+
+
+class MaskingOut(BaseModel):
+    categories: list[MaskingCategory]
+    # Ask the local model for health details first: never, Restricted projects only, or always.
+    health_check: HealthCheck
+    # False when the operator switched prompt masking off (operator.json); nothing is masked.
+    enabled: bool
+    # The organisation's own always-hide words (operator.json), shown with a lock.
+    organisation_hide: list[str] = Field(default_factory=list)
+
+
+class MaskingPatch(BaseModel):
+    """Categories to switch on (true) or off (false); omitted ones stay as they are."""
+
+    categories: dict[str, bool] = Field(default_factory=dict, max_length=40)
+    health_check: HealthCheck | None = None
+
+
+class MaskingTermIn(BaseModel):
+    term: str = Field(min_length=1, max_length=200)
+    # hide: always hidden (client names, codenames); allow: never hidden (a public name).
+    kind: Literal["hide", "allow"]
+
+
+class MaskingTermOut(BaseModel):
+    id: str
+    workspace_id: str
+    term: str
+    kind: Literal["hide", "allow"]
+    created_at: datetime

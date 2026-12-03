@@ -123,6 +123,53 @@ class Message(Base):
     extensions: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
 
 
+class MaskingValue(Base):
+    """A private detail of one conversation sent to a cloud AI model (prompt masking): its
+    placeholder, so it keeps the same one from message to message, and the person's choice for it
+    in this conversation. The value is content: it is kept only here, in the encrypted chats.db,
+    with the conversation, and never logged, sent or written to evidence."""
+
+    __tablename__ = "masking_values"
+    __table_args__ = (
+        Index("ix_masking_values_conversation", "conversation_id"),
+        # One value per placeholder in a conversation: two requests at once cannot both give
+        # [PERSON_2] to different people (the second fails and nothing is sent).
+        Index(
+            "uq_masking_values_conversation_placeholder",
+            "conversation_id",
+            "placeholder",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"))
+    value: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(String(32))
+    placeholder: Mapped[str | None] = mapped_column(String(48), nullable=True)  # "PERSON_1"
+    # "send": always send in this conversation; "hide": hidden by the person ("Hide this").
+    choice: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class MaskingRecord(Base):
+    """What one message looked like when it went to a cloud AI model: the text with its
+    placeholders (no real values) and the placeholders in it. The values are in ``masking_values``
+    of the same conversation. Shown under the message ("4 details hidden from Claude")."""
+
+    __tablename__ = "masking_records"
+
+    message_id: Mapped[str] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"))
+    sent_text: Mapped[str] = mapped_column(Text)
+    placeholders: Mapped[str] = mapped_column(Text, default="")  # "PERSON_1,EMAIL_1"
+    sent_as_is: Mapped[int] = mapped_column(Integer, default=0)  # details the person chose to send
+    model_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class Summary(Base):
     __tablename__ = "summaries"
 
@@ -262,3 +309,18 @@ class LinkedModelPrice(Timestamps, Base):
     resource_id: Mapped[str] = mapped_column(String(64))
     price_in: Mapped[float | None] = mapped_column(Float, nullable=True)
     price_out: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class MaskingTerm(Timestamps, Base):
+    """A word a workspace always hides from linked third-party AI models (client names, project
+    codenames: kind ``hide``) or never hides (a public name the question is about: kind
+    ``allow``). Prompt masking, spec section 6 layer C. Shared: settings edits the lists, chat and
+    media read them. Kept only here, in the encrypted chats.db; never logged or sent."""
+
+    __tablename__ = "masking_terms"
+    __table_args__ = (Index("ix_masking_terms_workspace_kind", "workspace_id", "kind"),)
+
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(ENUM)  # hide | allow
+    term: Mapped[str] = mapped_column(String(200))
