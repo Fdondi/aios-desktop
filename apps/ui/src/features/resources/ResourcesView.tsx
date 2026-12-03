@@ -1,36 +1,35 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Lock } from 'lucide-react'
+import { Lock, RefreshCw } from 'lucide-react'
 import { notInThisBuild } from '@/bridge/live'
 import { api } from '@/lib/api'
 import { useStore } from '@/lib/store'
 import { useExtras } from '@/lib/extras'
 import type { ResourceEntry } from '@/lib/types'
-import { RESOURCES } from '@/data/resources'
+import { RESOURCES, VIDEO_RESOURCES } from '@/data/resources'
 import { PageBody, PageHeader } from '@/components/ui/layout'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/feedback'
 import { SectionHeading } from '@/features/skills/shared'
 import { useSubject } from '@/features/skills/useSubject'
 import { Guide } from './Guide'
-import { LinkDialog, UnlinkDialog } from './LinkDialog'
+import { LimitDialog, LinkDialog, UnlinkDialog } from './LinkDialog'
 import { LinkedPanel } from './LinkedPanel'
 import { ResourceGroup } from './ResourceList'
+import { checkedOn } from './words'
 
 const EASE: [number, number, number, number] = [0.2, 0.7, 0.2, 1]
 
-const MODELS = RESOURCES.filter((r) => r.kind === 'model')
-const COMPUTE = RESOURCES.filter((r) => r.kind === 'compute')
 
-/** Resources the backend can link today (aios_backend/linked_config.py RESOURCES). */
-export const LINKABLE: ReadonlySet<string> = new Set(['deepseek-v4', 'gemini-3-pro', 'kimi-k2', 'claude', 'chatgpt', 'mistral', 'perplexity', 'hunyuan-video'])
+/** Resources the backend can link today (aios_backend/linked_config.py SPECS). */
+export const LINKABLE: ReadonlySet<string> = new Set(['claude', 'chatgpt', 'gemini-3-pro', 'mistral', 'deepseek-v4', 'kimi-k2', 'perplexity', 'hunyuan-video'])
 
 /**
- * Add resources to my AI. The list is the design's data (src/data/resources.ts). DeepSeek V4, Gemini 3.1 Pro, Kimi K3, Claude, ChatGPT, Mistral, Perplexity and Hunyuan Video can
- * be linked with the person's own API key (LINKABLE); the others say linking is not in this build
- * yet. The page starts from the job: the guide works out
- * whether this computer can already do it and, only if it cannot, what to
- * add. Below it is everything that can be linked, with the provider's usual
- * price beside the AIOS price. Linking sends nothing, and the dialog that
- * links a resource shows the question AIOS will ask before anything leaves.
+ * Add resources to my AI (Option 1). The person links an AI model in the cloud with their own
+ * account and pays the provider directly; AIOS adds nothing. The guide starts from the job: it
+ * works out whether this computer can already do it and, only if it cannot, what to link. Below it
+ * is every AI model that can be linked, at the provider's own list price from the dated price list.
+ * Linking sends nothing, and AIOS asks before every message that would leave this computer.
  */
 export function ResourcesView() {
   const linked = useExtras((s) => s.linkedResources)
@@ -39,6 +38,12 @@ export function ResourcesView() {
   const [linkedHere, setLinkedHere] = useState<ReadonlySet<string>>(() => new Set())
   const linking = useSubject<ResourceEntry>()
   const unlinking = useSubject<ResourceEntry>()
+  const limiting = useSubject<ResourceEntry>()
+  const priceList = useExtras((s) => s.priceList)
+  const [checking, setChecking] = useState(false)
+
+  // The price list ships with the app; read it again on arrival (it may have been checked since).
+  useEffect(() => api.resources.loadPrices(), [])
 
   // A linkable resource is linked with the API key the person copied (read by Electron main, never
   // by this window); the others still say linking is not in this build.
@@ -46,13 +51,30 @@ export function ResourcesView() {
     if (!LINKABLE.has(resource.id)) {
       notInThisBuild('Linking a resource')
       linking.setOpen(false)
-      return
+      return null
     }
     const done = await api.resources.link(resource.id, monthlyLimit)
-    if (!done) return // the reason is shown; the dialog stays open to try again
+    if (!done.ok) return done.reason // shown in the dialog, which stays open to try again
     linking.setOpen(false)
     setLinkedHere((s) => new Set(s).add(resource.id))
     useStore.getState().toast({ kind: 'success', title: `${resource.name} is linked`, description: 'Pick it in a conversation. AIOS asks before anything is sent.' })
+    return null
+  }
+
+  const changeLimit = async (monthlyLimit: number | null) => {
+    const resource = limiting.subject
+    if (!resource) return
+    const done = await api.resources.setLimit(resource.id, monthlyLimit)
+    if (done) limiting.setOpen(false)
+  }
+
+  const checkAgain = async () => {
+    setChecking(true)
+    try {
+      await api.resources.checkPrices()
+    } finally {
+      setChecking(false)
+    }
   }
 
   const unlink = () => {
@@ -67,7 +89,7 @@ export function ResourcesView() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader title="Add resources to my AI" description="Some jobs need more power than this computer has. You can borrow it when you need it, and you only pay for what you use.">
+      <PageHeader title="Add resources to my AI" description="Some jobs need a bigger AI model than this computer can hold. Link one with your own account. You pay the provider directly, and AIOS adds nothing.">
         {/* The promise stays in view while the prices scroll beneath it. */}
         <p className="flex items-center gap-2.5 pb-3.5 text-sm font-medium leading-5 text-ink">
           <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-full bg-green text-white">
@@ -93,31 +115,45 @@ export function ResourcesView() {
                 className="-mx-3 -mb-6 overflow-hidden px-3 pb-6"
               >
                 <div className="pt-10">
-                  <LinkedPanel linked={linked} onUnlink={unlinking.show} />
+                  <LinkedPanel linked={linked} onUnlink={unlinking.show} onChangeLimit={limiting.show} />
                 </div>
               </motion.div>
             )}
           </AnimatePresence>
 
           <section aria-labelledby="resources-all" className="mt-10">
-            <SectionHeading id="resources-all" title="Everything you can add" right={`${RESOURCES.length} resources`}>
-              The crossed-out figure is the provider’s usual price. The figure beside it is what you pay through AIOS.
+            <SectionHeading id="resources-all" title="AI models you can link" right={`${RESOURCES.length} AI models`}>
+              {priceList ? `Prices are each provider’s own list prices in US dollars, checked ${checkedOn(priceList.checked)}. ` : 'Prices are each provider’s own list prices in US dollars. '}
+              A token is a piece of a word: 1,000 tokens is about 750 words.
             </SectionHeading>
             <div className="mt-4 flex flex-col gap-4">
+              {priceList?.stale && (
+                <Callout
+                  tone="caution"
+                  title="These prices may be out of date"
+                  action={
+                    <Button variant="secondary" size="sm" loading={checking} leading={<RefreshCw className="size-3.5" />} onClick={checkAgain}>
+                      Check again
+                    </Button>
+                  }
+                >
+                  AIOS last checked them on {checkedOn(priceList.checked)} and could not get a newer list. Cost estimates may be off. Check the provider’s own prices before you rely on them.
+                </Callout>
+              )}
               <ResourceGroup
                 id="resources-models"
                 title="AI models in the cloud"
                 description="Larger AI models than this computer can hold. What you ask goes to the provider and the answer comes back."
-                resources={MODELS}
+                resources={RESOURCES}
                 linkedIds={linkedIds}
                 linkedHere={linkedHere}
                 onLink={linking.show}
               />
               <ResourceGroup
-                id="resources-compute"
-                title="Computing power by the hour"
-                description="A rented computer with a large graphics card, for work this one cannot hold. You pay for the hours it runs."
-                resources={COMPUTE}
+                id="resources-video"
+                title="Video in the cloud"
+                description="Makes short videos in Images & video. You pay fal.ai directly, and AIOS asks before every video."
+                resources={VIDEO_RESOURCES}
                 linkedIds={linkedIds}
                 linkedHere={linkedHere}
                 onLink={linking.show}
@@ -128,6 +164,7 @@ export function ResourcesView() {
       </PageBody>
 
       <LinkDialog key={linking.run} open={linking.open} onOpenChange={linking.setOpen} resource={linking.subject} onLink={link} />
+      <LimitDialog key={`limit-${limiting.run}`} open={limiting.open} onOpenChange={limiting.setOpen} resource={limiting.subject} current={linked.find((l) => l.id === limiting.subject?.id)?.monthly_limit ?? null} onSave={changeLimit} />
       <UnlinkDialog open={unlinking.open} onOpenChange={unlinking.setOpen} resource={unlinking.subject} onConfirm={unlink} />
     </div>
   )

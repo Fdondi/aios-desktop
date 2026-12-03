@@ -1,0 +1,139 @@
+"""Layer B of prompt masking: names, companies and places from context, on this computer.
+
+The model is spaCy's multilingual WikiNER model ``xx_ent_wiki_sm`` (MIT, about 40 MB, English,
+Italian and other languages). Measured on 2 December 2026 against the English-only model, it found
+every name, company and place in a small English and Italian set where the English model missed
+some and read Italian phrases as names; about 6 ms per sentence on the 8 GB laptop. The Italian
+``it_core_news`` models are CC BY-NC-SA (no commercial use) and are not used.
+
+Countries are kept (spec section 10); so are code identifiers (send_email, user.name), which the
+model sometimes reads as names.
+"""
+
+import re
+import threading
+from collections.abc import Callable, Iterator
+from typing import Any
+
+from aios_common.logging import get_logger, log_event
+
+log = get_logger("privacy")
+
+LABELS = {"PER": "PERSON", "ORG": "COMPANY", "LOC": "PLACE"}
+
+# Countries stay in the text: the answer often needs them and they rarely identify anyone.
+COUNTRIES = frozenset(
+    c.casefold()
+    for c in (
+        # English
+        "Afghanistan", "Albania", "Algeria", "Argentina", "Armenia", "Australia", "Austria",
+        "Azerbaijan", "Bahrain", "Bangladesh", "Belarus", "Belgium", "Bolivia", "Bosnia",
+        "Brazil", "Bulgaria", "Cambodia", "Cameroon", "Canada", "Chile", "China", "Colombia",
+        "Croatia", "Cuba", "Cyprus", "Czechia", "Czech Republic", "Denmark", "Ecuador", "Egypt",
+        "England", "Estonia", "Ethiopia", "Europe", "Finland", "France", "Georgia", "Germany",
+        "Ghana", "Greece", "Hungary", "Iceland", "India", "Indonesia", "Iran", "Iraq", "Ireland",
+        "Israel", "Italy", "Japan", "Jordan", "Kazakhstan", "Kenya", "Kuwait", "Latvia",
+        "Lebanon", "Libya", "Lithuania", "Luxembourg", "Malaysia", "Malta", "Mexico", "Moldova",
+        "Monaco", "Morocco", "Nepal", "Netherlands", "New Zealand", "Nigeria", "North Korea",
+        "Norway", "Oman", "Pakistan", "Palestine", "Panama", "Paraguay", "Peru", "Philippines",
+        "Poland", "Portugal", "Qatar", "Romania", "Russia", "San Marino", "Saudi Arabia",
+        "Scotland", "Serbia", "Singapore", "Slovakia", "Slovenia", "South Africa", "South Korea",
+        "Korea", "Spain", "Sri Lanka", "Sudan", "Sweden", "Switzerland", "Syria", "Taiwan",
+        "Tanzania", "Thailand", "Tunisia", "Turkey", "Türkiye", "Uganda", "Ukraine",
+        "United Arab Emirates", "UAE", "United Kingdom", "UK", "Britain", "Great Britain",
+        "United States", "United States of America", "USA", "US", "America", "Uruguay",
+        "Uzbekistan", "Vatican", "Venezuela", "Vietnam", "Wales", "Yemen", "Zambia", "Zimbabwe",
+        "European Union", "EU",
+        # Italian
+        "Italia", "Francia", "Germania", "Spagna", "Svizzera", "Austria", "Belgio", "Paesi Bassi",
+        "Olanda", "Regno Unito", "Inghilterra", "Irlanda", "Portogallo", "Grecia", "Romania",
+        "Polonia", "Ungheria", "Croazia", "Slovenia", "Svezia", "Norvegia", "Danimarca",
+        "Finlandia", "Stati Uniti", "Stati Uniti d'America", "Cina", "Giappone", "India",
+        "Pakistan", "Russia", "Ucraina", "Turchia", "Egitto", "Marocco", "Tunisia", "Brasile",
+        "Argentina", "Messico", "Canada", "Australia", "Europa", "Unione Europea",
+    )
+)  # fmt: skip
+
+_CODE = re.compile(r"[_=()<>{}\[\]/\\]|\.\w")
+
+# Words a message often starts with, capitalised, that the model can read as a name ("Keep this
+# short", "Scrivi a Marco"): never a name on their own. Plus spaCy's English and Italian stop words.
+_COMMON = frozenset(
+    w.casefold()
+    for w in (
+        "keep", "write", "send", "tell", "ask", "please", "make", "draft", "summarise",
+        "summarize", "explain", "translate", "check", "find", "give", "show", "list", "create",
+        "reply", "call", "email", "mail", "read", "compare", "help", "thanks", "thank", "hi",
+        "hello", "dear", "note", "fix", "add", "remove", "update", "review", "plan", "use",
+        "scrivi", "invia", "manda", "dimmi", "spiega", "traduci", "riassumi", "controlla", "crea",
+        "rispondi", "ciao", "grazie", "gentile", "caro", "cara", "aggiungi", "rivedi",
+        # days and months, English and Italian (also with a plural s)
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays",
+        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+        "october", "november", "december",
+        "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica",
+        "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto",
+        "settembre", "ottobre", "novembre", "dicembre",
+    )
+)  # fmt: skip
+
+
+def _stop_words() -> frozenset[str]:
+    try:
+        from spacy.lang.en.stop_words import STOP_WORDS as EN
+        from spacy.lang.it.stop_words import STOP_WORDS as IT
+    except ImportError:
+        return frozenset()
+    return frozenset(w.casefold() for w in (*EN, *IT))
+
+
+_NOT_NAMES = _COMMON | _stop_words()
+
+
+def _keep(text: str, category: str) -> bool:
+    """False for finds that are not private details: countries, code, lower-case words, and a
+    single common word ("Keep", "Scrivi") the model read as a name."""
+    if _CODE.search(text) or not any(c.isupper() for c in text):
+        return False
+    words = text.split()
+    if len(words) == 1 and words[0].strip(".,;:!?'\"").casefold() in _NOT_NAMES:
+        return False
+    return not (category == "PLACE" and text.strip().casefold() in COUNTRIES)
+
+
+_lock = threading.Lock()
+_model: Any = None
+
+
+def _load() -> Any:
+    global _model
+    with _lock:
+        if _model is None:
+            import xx_ent_wiki_sm
+
+            _model = xx_ent_wiki_sm.load()
+            log_event(log, "entity_model_loaded")
+        return _model
+
+
+def find(text: str) -> Iterator[tuple[int, int, str]]:
+    """(start, end, PERSON | COMPANY | PLACE) for the names, companies and places in ``text``.
+    Raises if the model cannot be loaded: masking then fails closed and nothing is sent."""
+    if not text.strip():
+        return
+    for ent in _load()(text).ents:
+        category = LABELS.get(ent.label_)
+        if category is not None and _keep(ent.text, category):
+            yield ent.start_char, ent.end_char, category
+
+
+def warm() -> None:
+    """Load the model ahead of the first message (backend start-up, in the background)."""
+    try:
+        _load()
+    except Exception:
+        log_event(log, "entity_model_unavailable")
+
+
+FINDER: Callable[[str], Iterator[tuple[int, int, str]]] = find

@@ -36,6 +36,11 @@ const bridge: AiosBridge = {
     network: () => invoke("settings.network"),
     checkForUpdates: () => invoke("settings.checkForUpdates"),
     checkCatalogue: () => invoke("settings.checkCatalogue"),
+    masking: () => invoke("settings.masking"),
+    updateMasking: (categories) => invoke("settings.updateMasking", categories),
+    maskingTerms: (workspaceId) => invoke("settings.maskingTerms", workspaceId),
+    addMaskingTerm: (workspaceId, term, kind) => invoke("settings.addMaskingTerm", workspaceId, term, kind),
+    removeMaskingTerm: (workspaceId, termId) => invoke("settings.removeMaskingTerm", workspaceId, termId),
   },
   workspaces: {
     list: () => invoke("workspaces.list"),
@@ -61,8 +66,13 @@ const bridge: AiosBridge = {
     setProvider: (id, to, confirmed, resourceId, modelId) =>
       invoke("conversations.setProvider", id, to, confirmed, resourceId, modelId),
     messages: (id) => invoke("conversations.messages", id),
-    send: (id, text, knowledgeIds, allowed) => invoke("conversations.send", id, text, knowledgeIds, allowed),
-    regenerate: (id, allowed, knowledgeIds) => invoke("conversations.regenerate", id, allowed, knowledgeIds),
+    send: (id, text, knowledgeIds, allowed, sendOnce) =>
+      invoke("conversations.send", id, text, knowledgeIds, allowed, sendOnce),
+    regenerate: (id, allowed, knowledgeIds, sendOnce) =>
+      invoke("conversations.regenerate", id, allowed, knowledgeIds, sendOnce),
+    maskingPreview: (id, input) => invoke("conversations.maskingPreview", id, input),
+    maskingChoice: (id, value, choice) => invoke("conversations.maskingChoice", id, value, choice),
+    maskingRecord: (id, messageId) => invoke("conversations.maskingRecord", id, messageId),
     generation: (id) => invoke("conversations.generation", id),
     stop: (id) => invoke("conversations.stop", id),
     summary: (id) => invoke("conversations.summary", id),
@@ -75,6 +85,10 @@ const bridge: AiosBridge = {
     list: () => invoke("resources.list"),
     link: (id, monthlyLimit) => invoke("resources.link", id, monthlyLimit),
     unlink: (id) => invoke("resources.unlink", id),
+    setLimit: (id, monthlyLimit) => invoke("resources.setLimit", id, monthlyLimit),
+    prices: () => invoke("resources.prices"),
+    checkPrices: () => invoke("resources.checkPrices"),
+    openPage: (url) => invoke("resources.openPage", url),
   },
   skills: {
     list: () => invoke("skills.list"),

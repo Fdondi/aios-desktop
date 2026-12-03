@@ -137,14 +137,16 @@ class _Claude(_Resource):
                     "POST", f"{api_root(found.base_url)}/messages", json=body, headers=headers
                 ) as resp,
             ):
-                if resp.status_code in (401, 403):
-                    raise self._failed("key_rejected", found)
                 if resp.status_code != 200:
-                    raise self._failed("unreachable", found)
+                    raise self._failed(company.refusal(resp), found)
                 for event in _claude_events(resp.iter_lines()):
                     kind = event.get("type")
                     if kind == "error":
-                        raise self._failed("answer_failed", found)
+                        error = event.get("error")
+                        overloaded = (
+                            isinstance(error, dict) and error.get("type") == "overloaded_error"
+                        )
+                        raise self._failed("busy" if overloaded else "answer_failed", found)
                     if kind == "message_start":
                         message = event.get("message")
                         usage = message.get("usage") if isinstance(message, dict) else None

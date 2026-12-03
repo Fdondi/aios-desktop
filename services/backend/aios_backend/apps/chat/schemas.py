@@ -13,6 +13,9 @@ Provider = Literal["local", "company", "resource"]
 class ProviderMoveOut(BaseModel):
     to: Provider
     at: datetime
+    # A move to a linked cloud model: which model, so the divider always names it.
+    model_id: str | None = None
+    model_name: str | None = None
 
 
 class ConversationOut(BaseModel):
@@ -67,6 +70,13 @@ class MessageOut(BaseModel):
     evidence_seq: int | None
     previous_versions: list[str]
     continued_from: str | None
+    # An answer from a linked cloud model: its estimated cost in US dollars, from the provider's
+    # list price and the tokens it reported. None for other answers or without a list price.
+    cost: float | None = None
+    # A message sent to a cloud AI model: how many private details were hidden from it, and how
+    # many the person chose to send as they are (prompt masking). None when it was not sent there.
+    hidden: int | None = None
+    sent_as_is: int | None = None
 
 
 class SendIn(BaseModel):
@@ -75,6 +85,9 @@ class SendIn(BaseModel):
     knowledge_ids: list[str] = Field(default_factory=list, max_length=50)
     # "Allow once": the person allowed this send to a linked resource (asked every time).
     allowed: bool = False
+    # Prompt masking: details the person chose to send as they are, this time only ("Send this
+    # time" in Review). Passwords and keys are never sent, whatever is listed here.
+    send_once: list[str] = Field(default_factory=list, max_length=200)
 
 
 class RegenerateIn(BaseModel):
@@ -82,6 +95,7 @@ class RegenerateIn(BaseModel):
     allowed: bool = False
     # Documents from My secure knowledge to ask it with again (those chosen in the composer).
     knowledge_ids: list[str] | None = Field(default=None, max_length=50)
+    send_once: list[str] = Field(default_factory=list, max_length=200)
 
 
 class Exchange(BaseModel):
@@ -142,3 +156,84 @@ class ContinueOut(BaseModel):
     conversation: ConversationOut
     user: MessageOut | None
     assistant: MessageOut
+
+
+# ------------------------------------------------------------------ prompt masking
+MaskAction = Literal["hidden", "sent", "age"]
+
+
+class MaskSegment(BaseModel):
+    """A piece of a message as the cloud model will receive it: plain text, or one detail
+    (hidden as ``key``, or sent as it is)."""
+
+    text: str
+    key: str | None = None  # "PERSON_1" when hidden
+    category: str | None = None
+    action: MaskAction | None = None
+    # In a preview only: the person's own text of this detail, where it stands in their message
+    # (to underline it in the message box). Never in a record of what was sent.
+    original: str | None = None
+
+
+class MaskMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    segments: list[MaskSegment]
+
+
+class MaskDetail(BaseModel):
+    """One private detail found, with its real value (shown only on this computer)."""
+
+    value: str
+    category: str
+    key: str | None  # the placeholder when hidden
+    action: MaskAction
+    locked: bool  # passwords, keys and what the organisation locked: never sent
+    always_send: bool  # "Always send in this conversation"
+    hidden_by_you: bool  # "Hide this"
+
+
+class MaskPreviewIn(BaseModel):
+    """What would be sent: ``send`` a new message (``text``), ``regenerate`` the last question,
+    or ``move`` the whole conversation to a linked model (``resource_id``, ``model_id``)."""
+
+    scope: Literal["send", "regenerate", "move"] = "send"
+    text: str | None = Field(default=None, max_length=200_000)
+    send_once: list[str] = Field(default_factory=list, max_length=200)
+    resource_id: str | None = Field(default=None, max_length=64)
+    model_id: str | None = Field(default=None, max_length=100)
+
+
+class MaskPreviewOut(BaseModel):
+    applies: bool  # False: not going to a cloud model, or masking switched off by the operator
+    messages: list[MaskMessage]
+    details: list[MaskDetail]
+    hidden: int
+    sent: int
+    counts: dict[str, int]  # hidden per category
+    password: bool  # a password or key was found (always hidden)
+
+
+class MaskChoiceIn(BaseModel):
+    """The person's choice for one value in this conversation: ``send`` (always send it here),
+    ``hide`` (hide it for the rest of the conversation, "Hide this"), or None (AIOS decides)."""
+
+    value: str = Field(min_length=1, max_length=2000)
+    choice: Literal["send", "hide"] | None
+
+
+class MaskPlaceholder(BaseModel):
+    key: str
+    value: str
+
+
+class MaskRecordOut(BaseModel):
+    """What one message looked like when it left this computer ("What Claude received")."""
+
+    message_id: str
+    sent_at: datetime
+    model_id: str | None
+    model_name: str | None
+    text: list[MaskSegment]
+    placeholders: list[MaskPlaceholder]
+    hidden: int
+    sent_as_is: int

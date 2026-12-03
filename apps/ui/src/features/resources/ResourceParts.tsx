@@ -1,10 +1,11 @@
-import { Check } from 'lucide-react'
+import { Check, ExternalLink, KeyRound, MapPin } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { api } from '@/lib/api'
 import { RESOURCE_KIND_ICON, RESOURCE_LOGO } from '@/assets/icons'
-import type { ResourceEntry } from '@/lib/types'
-import { formatEuro, saving } from '@/data/resources'
-import { Badge } from '@/components/ui/chips'
+import type { ProviderPrices, ResourceEntry } from '@/lib/types'
+import { formatUsd } from '@/data/resources'
 import { DrawnCheck } from '@/features/settings/shared'
+import { headlineModel, useProviderPrices } from './words'
 
 /* ---------------- Kind tile ---------------- */
 
@@ -21,50 +22,93 @@ export function KindTile({ resource, size = 'md', className }: { resource: Resou
   )
 }
 
+/* ---------------- Account and place ---------------- */
+
+/** "Needs your Anthropic API key" and "Anthropic is based in the United States". */
+export function AccountLine({ resource, className }: { resource: ResourceEntry; className?: string }) {
+  return (
+    <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-4.5 text-ink-50', className)}>
+      <span className="inline-flex items-center gap-1">
+        <KeyRound className="size-3 shrink-0" strokeWidth={2} aria-hidden />
+        Needs your {resource.key}
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <MapPin className="size-3 shrink-0" strokeWidth={2} aria-hidden />
+        {resource.provider} is based in {resource.based}
+      </span>
+    </div>
+  )
+}
+
 /* ---------------- Prices ---------------- */
 
+/** A provider's own page, opened in the browser by Electron main (only the providers' sites open). */
+export function ProviderPage({ url, children }: { url: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={() => api.resources.openPage(url)}
+      className="inline-flex items-center gap-1 rounded-xs font-medium text-ink-soft underline decoration-line-strong underline-offset-2 transition-colors duration-(--duration-micro) hover:text-green hover:decoration-green"
+    >
+      {children}
+      <ExternalLink className="size-3 shrink-0" strokeWidth={2} aria-hidden />
+    </button>
+  )
+}
+
+/** What a row's note says under the price: the provider's own note, or which model the price is for. */
+function priceNote(resource: ResourceEntry, prices: ProviderPrices): string | null {
+  if (prices.note) return prices.note
+  const model = headlineModel(prices)
+  if (!model || model.name === resource.name) return null
+  const more = prices.models.length - 1
+  if (more <= 0) return `${model.name}.`
+  return `${model.name}. ${more} more ${more === 1 ? 'model at another price' : 'models at other prices'}.`
+}
+
 /**
- * The price of a resource, one line per thing you pay for. Where AIOS is
- * cheaper, the provider's usual price is crossed out beside the AIOS price,
- * with the saving. Where it is the same, there is one price and nothing else.
+ * The provider's own list price in US dollars, per million tokens read and written, for the model
+ * a conversation starts on. AIOS adds nothing, so there is one price and nothing crossed out.
  */
-export function PriceLines({ resource, aligned, className }: { resource: ResourceEntry; /** Keep the column for the usual price even when it is empty, so prices line up down a list. */ aligned?: boolean; className?: string }) {
-  const lines = [{ unit: resource.unit, list: resource.list_price, price: resource.price }]
-  if (resource.price_out) lines.push({ unit: resource.price_out.unit, list: resource.price_out.list_price, price: resource.price_out.price })
-  const usualColumn = aligned || lines.some((l) => saving(l.list, l.price) > 0)
+export function PriceLines({ resource, className }: { resource: ResourceEntry; className?: string }) {
+  const prices = useProviderPrices(resource.id)
+  if (!prices && resource.kind === 'video') {
+    return (
+      <div className={className}>
+        <p className="text-sm leading-5 text-ink">{resource.provider} bills you for each video.</p>
+        <p className="mt-1 text-xs leading-4.5 text-ink-50">AIOS has no list price for this one.</p>
+      </div>
+    )
+  }
+  if (!prices) return <div className={className} />
+  const model = headlineModel(prices)
+  const page = (
+    <ProviderPage url={prices.prices_url}>
+      See {resource.short}&rsquo;s prices
+    </ProviderPage>
+  )
+  if (!model) {
+    return (
+      <div className={className}>
+        {prices.note && <p className="text-sm leading-5 text-ink">{prices.note}</p>}
+        <p className="mt-1 text-xs leading-4.5 text-ink-50">AIOS has no list price for this one. {page}</p>
+      </div>
+    )
+  }
+  const note = priceNote(resource, prices)
   return (
     <ul className={cn('flex flex-col gap-1.5', className)} aria-label={`Prices for ${resource.name}`}>
-      {lines.map((line) => {
-        const pct = saving(line.list, line.price)
-        return (
-          <li key={line.unit} className={cn('grid items-baseline gap-x-2', usualColumn ? 'grid-cols-[3.25rem_3.5rem_minmax(0,1fr)_auto]' : 'grid-cols-[auto_minmax(0,1fr)]')}>
-            {usualColumn && (
-              <span className="text-right font-mono text-xs tabular text-ink-50">
-                {pct > 0 && (
-                  <s>
-                    <span className="sr-only">Usual price </span>
-                    {formatEuro(line.list)}
-                  </s>
-                )}
-              </span>
-            )}
-            <span className={cn('font-mono text-base font-medium tabular text-ink', usualColumn && 'text-right')}>
-              <span className="sr-only">{pct > 0 ? 'AIOS price ' : 'Price '}</span>
-              {formatEuro(line.price)}
-            </span>
-            <span className="text-xs leading-5 text-ink-soft">{line.unit}</span>
-            {usualColumn && (
-              <span className="flex min-w-[4.25rem] justify-end">
-                {pct > 0 && (
-                  <Badge tone="green" className="tabular">
-                    Save {pct}%
-                  </Badge>
-                )}
-              </span>
-            )}
-          </li>
-        )
-      })}
+      {[
+        { price: model.price_in, unit: 'per million tokens read' },
+        { price: model.price_out, unit: 'per million tokens written' },
+      ].map((line) => (
+        <li key={line.unit} className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-baseline gap-x-2.5">
+          <span className="text-right font-mono text-base font-medium tabular text-ink">{formatUsd(line.price)}</span>
+          <span className="text-xs leading-5 text-ink-soft">{line.unit}</span>
+        </li>
+      ))}
+      {note && <li className="pl-[4.125rem] text-xs leading-4.5 text-ink-50">{note}</li>}
+      <li className="pl-[4.125rem] text-xs leading-4.5">{page}</li>
     </ul>
   )
 }

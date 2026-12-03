@@ -1,10 +1,15 @@
-"""chats.db access for settings: the single row of the ``settings`` table."""
+"""chats.db access for settings: the single row of the ``settings`` table, and the prompt masking
+word lists of each workspace (``masking_terms``, shared with chat and media)."""
 
+from collections.abc import Sequence
+
+from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from aios_backend.apps.settings.models import SINGLE_ROW, UserSettings
 from db import migrate
+from db.models import MaskingTerm, Workspace
 
 
 def load(session: Session) -> UserSettings:
@@ -34,3 +39,30 @@ def save(session: Session) -> None:
 def schema_version() -> int:
     head = migrate.head()
     return int(head) if head and head.isdigit() else 0
+
+
+# ------------------------------------------------------------------ prompt masking word lists
+def workspace_exists(session: Session, workspace_id: str) -> bool:
+    return session.get(Workspace, workspace_id) is not None
+
+
+def masking_terms(session: Session, workspace_id: str) -> Sequence[MaskingTerm]:
+    return session.scalars(
+        select(MaskingTerm)
+        .where(MaskingTerm.workspace_id == workspace_id)
+        .order_by(MaskingTerm.kind, MaskingTerm.created_at)
+    ).all()
+
+
+def masking_term(session: Session, term_id: str) -> MaskingTerm | None:
+    return session.get(MaskingTerm, term_id)
+
+
+def add_masking_term(session: Session, row: MaskingTerm) -> None:
+    session.add(row)
+    session.flush()
+
+
+def delete_masking_term(session: Session, row: MaskingTerm) -> None:
+    session.delete(row)
+    session.flush()

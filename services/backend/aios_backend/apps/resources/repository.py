@@ -6,6 +6,7 @@ from datetime import datetime
 from sqlalchemy import column, func, select, table
 from sqlalchemy.orm import Session
 
+from db import lookups
 from db.base import UTCDateTime
 from db.models import LinkedModelPrice, LinkedResource, Message
 
@@ -95,3 +96,7 @@ def set_model_price(
     else:
         row.resource_id, row.price_in, row.price_out = resource_id, price_in, price_out
     session.flush()
+
+
+# Whether the person allows checks for updates (Settings); the price list follows it.
+setting_flag = lookups.setting_flag

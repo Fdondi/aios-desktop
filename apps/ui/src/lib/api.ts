@@ -6,7 +6,7 @@
  *
  * Not in the backend yet, so refused with a plain message and nothing changed: resources.
  */
-import { errorCode, type FolderPreview, type MediaCreate, type MediaItem, type PackageFile, type SkillFileCheck } from '@aios/bridge-contract'
+import { errorCode, type FolderPreview, type MaskChoice, type MaskPreview, type MaskPreviewInput, type MaskRecord, type MaskingSettings, type MaskingTerm, type MediaCreate, type MediaItem, type PackageFile, type SkillFileCheck } from '@aios/bridge-contract'
 import { bridge } from '@/bridge'
 import {
   applySettings,
@@ -24,6 +24,7 @@ import {
   refreshModels,
   refreshProjects,
   refreshSkills,
+  refreshPrices,
   refreshResources,
   refreshSettings,
   refreshStatus,
@@ -54,9 +55,22 @@ import type {
 
 const s = () => useStore.getState()
 
+/** The refusal shown above the box goes once the conversation is answered or moves. */
+function clearRefusal(id: string): void {
+  if (s().resourceRefusal?.conversation_id === id) useStore.setState({ resourceRefusal: null })
+}
+
 export type SendResult =
   | { ok: true }
-  | { ok: false; reason: 'no_model' | 'too_large' | 'busy' | 'company_unreachable' | 'model_missing' | 'not_allowed' | 'error'; detail?: string }
+  | { ok: false; reason: 'no_model' | 'too_large' | 'busy' | 'company_unreachable' | 'model_missing' | 'not_allowed' | 'masking_failed' | 'error' | ResourceRefusal; detail?: string }
+
+/** Why a linked cloud model did not answer; nothing was sent (Option 1, part 6). */
+export type ResourceRefusal = 'resource_limit_reached' | 'resource_key_rejected' | 'resource_no_credit' | 'resource_busy' | 'resource_unreachable' | 'resource_not_linked'
+const RESOURCE_REFUSALS: ReadonlySet<string> = new Set(['resource_limit_reached', 'resource_key_rejected', 'resource_no_credit', 'resource_busy', 'resource_unreachable', 'resource_not_linked'])
+/** Why linking failed, shown inside the link dialog (null: shown as a toast). */
+export type LinkRefusal = 'resource_key_missing' | 'resource_key_invalid' | 'resource_key_rejected'
+const LINK_REFUSALS: ReadonlySet<string> = new Set(['resource_key_missing', 'resource_key_invalid', 'resource_key_rejected'])
+export type LinkResult = { ok: true } | { ok: false; reason: LinkRefusal | null }
 export type RestoreResult = { ok: true; epoch: number | null } | { ok: false; error: string }
 export type ImportOutcome = { ok: true; result: ImportResult } | { ok: false; error: string }
 
@@ -315,24 +329,44 @@ export const api = {
         'Not moved',
         () => bridge().conversations.setProvider(id, to, confirmed, resourceId, modelId),
         async () => {
+          clearRefusal(id)
           await afterConversation(id)()
           await loadMessages(id)
         },
       ),
+    /** Back to this computer (never asks), and wait until it is done: true when moved. */
+    moveBack: async (id: string): Promise<boolean> => {
+      const done = await change(
+        'Not moved',
+        () => bridge().conversations.setProvider(id, 'local', false),
+        async () => {
+          clearRefusal(id)
+          await afterConversation(id)()
+          await loadMessages(id)
+        },
+      )
+      return done !== undefined
+    },
     /** GET /conversations/{id}/messages: loads them into the store when a conversation opens. */
     load: (id: string) => void loadMessages(id).catch((err: unknown) => reportFailure(err, 'Messages not loaded')),
     messages: (id: string) => s().messages.filter((m) => m.conversation_id === id),
     /** POST /conversations/{id}/messages */
-    send: async (id: string, text: string, knowledgeIds: string[] = []): Promise<SendResult> => {
+    /** ``review``: open the question on Review (the line under the message box). */
+    send: async (id: string, text: string, knowledgeIds: string[] = [], review = false): Promise<SendResult> => {
       // A linked cloud AI model asks every time ("Allow once"); nothing is sent until it is allowed.
+      // The question says which private details will be hidden; if that check cannot be made,
+      // nothing is asked and nothing is sent.
       const toResource = s().conversations.find((c) => c.id === id)?.current_provider === 'resource'
-      const allowed = toResource ? await askAllowOnce(id) : false
+      const answer = toResource ? await askAllowOnce(id, false, text, review) : { allowed: false, sendOnce: [] }
+      if (answer === 'failed') return { ok: false, reason: 'masking_failed', detail: 'Nothing was sent.' }
+      const allowed = answer.allowed
       if (toResource && !allowed) return { ok: false, reason: 'not_allowed', detail: 'Nothing was sent.' }
       // The words appear as they are written; the stored messages replace them when it ends.
       const endLive = watchAnswer(id, text)
       try {
-        await bridge().conversations.send(id, text, knowledgeIds, allowed)
+        await bridge().conversations.send(id, text, knowledgeIds, allowed, answer.sendOnce)
         endLive()
+        clearRefusal(id)
         // refreshHealth: a graphics-card-to-processor fallback during this answer shows its notice now (D-06).
         await Promise.all([loadMessages(id), afterConversation(id)(), refreshHealthQuietly()])
         settleEvidence(id)
@@ -351,6 +385,11 @@ export const api = {
           return { ok: false, reason: 'model_missing', detail: messageFor(err) }
         }
         if (code === 'company_unreachable') return { ok: false, reason: 'company_unreachable', detail: messageFor(err) }
+        if (code === 'masking_failed') return { ok: false, reason: 'masking_failed', detail: messageFor(err) }
+        if (code && RESOURCE_REFUSALS.has(code)) {
+          useStore.setState({ resourceRefusal: { conversation_id: id, code } })
+          return { ok: false, reason: code as ResourceRefusal, detail: messageFor(err) }
+        }
         return { ok: false, reason: 'error', detail: messageFor(err) }
       }
     },
@@ -367,22 +406,108 @@ export const api = {
     /** ``knowledgeIds``: the documents chosen in the composer, asked with again. */
     regenerate: async (id: string, knowledgeIds: string[] = []) => {
       const toResource = s().conversations.find((c) => c.id === id)?.current_provider === 'resource'
-      const allowed = toResource ? await askAllowOnce(id, true) : false
+      const answer = toResource ? await askAllowOnce(id, true) : { allowed: false, sendOnce: [] }
+      if (answer === 'failed') {
+        useStore.getState().toast({ kind: 'deny', title: 'Not asked again', description: 'AIOS could not check this message, so it did not send it. Nothing left this computer.' })
+        return
+      }
+      const allowed = answer.allowed
       if (toResource && !allowed) return
       const endLive = watchAnswer(id, null)
-      void change(
-        'Not asked again',
-        () => bridge().conversations.regenerate(id, allowed, knowledgeIds),
-        async () => {
-          endLive()
-          await loadMessages(id)
-          await Promise.all([refreshEvents(), refreshHealthQuietly()])
-          settleEvidence(id)
-        },
-      ).finally(endLive)
+      try {
+        await bridge().conversations.regenerate(id, allowed, knowledgeIds, answer.sendOnce)
+        endLive()
+        clearRefusal(id)
+        await loadMessages(id)
+        await Promise.all([refreshEvents(), refreshHealthQuietly()])
+        settleEvidence(id)
+      } catch (err) {
+        endLive()
+        const code = errorCode(err)
+        if (code && RESOURCE_REFUSALS.has(code)) {
+          // The earlier answer is back (the backend took the new one back); say why above the box.
+          await Promise.all([loadMessages(id), refreshEvents()]).catch(() => undefined)
+          useStore.setState({ resourceRefusal: { conversation_id: id, code } })
+        } else {
+          reportFailure(err, 'Not asked again')
+        }
+      }
     },
     /** The backend does not offer local continuation of an interrupted answer through the bridge yet. */
     offerContinueLocally: (_id: string, _partialMessageId: string) => undefined,
+  },
+
+  /**
+   * Hiding private details before they reach a cloud AI model: the preview under the message box,
+   * in Allow once and the move question; the person's choices; the record of a sent message.
+   */
+  masking: {
+    /** Null when nothing can be said (an error, or not on a cloud model); "failed": the check failed. */
+    preview: async (id: string, input: MaskPreviewInput): Promise<MaskPreview | null | 'failed'> => {
+      try {
+        return await bridge().conversations.maskingPreview(id, input)
+      } catch (err) {
+        return errorCode(err) === 'masking_failed' ? 'failed' : null
+      }
+    },
+    /** "Always send in this conversation" (send), "Hide this" (hide), or back to AIOS (null). */
+    choose: async (id: string, value: string, choice: MaskChoice): Promise<boolean> => {
+      try {
+        await bridge().conversations.maskingChoice(id, value, choice)
+        return true
+      } catch (err) {
+        reportFailure(err, 'Not changed')
+        return false
+      }
+    },
+    record: async (id: string, messageId: string): Promise<MaskRecord | null> => {
+      try {
+        return await bridge().conversations.maskingRecord(id, messageId)
+      } catch (err) {
+        reportFailure(err, 'Not shown')
+        return null
+      }
+    },
+    settings: async (): Promise<MaskingSettings | null> => {
+      try {
+        return await bridge().settings.masking()
+      } catch {
+        return null
+      }
+    },
+    update: async (categories: Record<string, boolean>): Promise<MaskingSettings | null> => {
+      try {
+        return await bridge().settings.updateMasking(categories)
+      } catch (err) {
+        reportFailure(err, 'Not changed')
+        return null
+      }
+    },
+    terms: async (workspaceId: string): Promise<MaskingTerm[]> => {
+      try {
+        return await bridge().settings.maskingTerms(workspaceId)
+      } catch {
+        return []
+      }
+    },
+    /** "Always hide" (hide) or "Never hide" (allow), for every conversation of the workspace. */
+    addTerm: async (workspaceId: string, term: string, kind: 'hide' | 'allow'): Promise<MaskingTerm | null> => {
+      try {
+        return await bridge().settings.addMaskingTerm(workspaceId, term, kind)
+      } catch (err) {
+        reportFailure(err, 'Not added')
+        return null
+      }
+    },
+    removeTerm: async (workspaceId: string, termId: string): Promise<boolean> => {
+      try {
+        await bridge().settings.removeMaskingTerm(workspaceId, termId)
+        return true
+      } catch (err) {
+        reportFailure(err, 'Not removed')
+        return false
+      }
+    },
   },
 
   /** GET /providers/status */
@@ -583,9 +708,31 @@ export const api = {
   /** Add resources to my AI: GET /resources, POST /resources/{id}/link, DELETE /resources/{id}. The API key
    * is read from the clipboard by Electron main; this window never sees it (invariant 3). */
   resources: {
-    link: (id: string, monthlyLimit: number | null) =>
-      change('Not linked', () => bridge().resources.link(id, monthlyLimit), () => Promise.all([refreshResources(), refreshEvents()])),
+    /**
+     * Links with the API key the person copied. A key that does not look like one, or that the
+     * provider refused, comes back as its code for the link dialog to show; other failures are a toast.
+     */
+    link: async (id: string, monthlyLimit: number | null): Promise<LinkResult> => {
+      try {
+        await bridge().resources.link(id, monthlyLimit)
+      } catch (err) {
+        const code = errorCode(err)
+        if (code && LINK_REFUSALS.has(code)) return { ok: false, reason: code as LinkRefusal }
+        reportFailure(err, 'Not linked')
+        return { ok: false, reason: null }
+      }
+      await Promise.all([refreshResources(), refreshEvents()]).catch(() => undefined)
+      return { ok: true }
+    },
     unlink: (id: string) => change('Not unlinked', () => bridge().resources.unlink(id), () => Promise.all([refreshResources(), refreshEvents(), refreshConversations()])),
+    /** PATCH /resources/{id}: a new monthly limit in US dollars; null: no limit. */
+    setLimit: (id: string, monthlyLimit: number | null) => change('Limit not changed', () => bridge().resources.setLimit(id, monthlyLimit), () => refreshResources()),
+    /** GET /resources/prices */
+    loadPrices: () => void refreshPrices().catch((err: unknown) => reportFailure(err, 'Prices not loaded')),
+    /** POST /resources/prices/check (Check again) */
+    checkPrices: () => refreshPrices(true).catch((err: unknown) => reportFailure(err, 'Prices not checked')),
+    /** A provider's own page (prices or API keys) in the browser. */
+    openPage: (url: string) => void bridge().resources.openPage(url).catch(() => undefined),
   },
 
   /** Add skills to my AI: GET /skills, POST /skills/{id}, PUT /skills/{id}/enabled, DELETE /skills/{id}, POST /skills/file. */

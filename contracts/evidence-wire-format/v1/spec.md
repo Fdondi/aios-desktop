@@ -94,6 +94,12 @@ the bytes it received (`E_NONCANONICAL`).
 The backend also records `project_reclassified`, `project_deleted`, `conversation_deleted`,
 `provider_changed` and `refusal` (ADR 0010). Their bodies follow the same content-free rule.
 
+Prompt masking (optional fields): an `inference_completed` or `media_requested` for a linked
+resource whose request was masked carries one integer field per kind of detail hidden,
+`masked_<category>` (for example `masked_email`, `masked_iban`, `masked_term`): counts only,
+never a value, a placeholder or masked text. The fields are absent when nothing was masked and for
+the local model and the company server. The input commitment covers the masked bytes sent.
+
 `project_id`, `conversation_id`, `message_id`, `package_id`, `export_id`: UUID strings.
 `classification`: `restricted` \| `internal` \| `public`.
 

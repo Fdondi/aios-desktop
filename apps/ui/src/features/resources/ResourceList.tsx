@@ -1,11 +1,10 @@
-import { MapPin } from 'lucide-react'
 import type { ResourceEntry } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/chips'
-import { KindTile, LinkedMark, PriceLines } from './ResourceParts'
+import { AccountLine, KindTile, LinkedMark, PriceLines } from './ResourceParts'
 
 /**
- * One group of "Everything you can add", read like a price list: what it is
+ * One group of "AI models you can link", read like a price list: what it is
  * and who runs it on the left, what it costs in the middle, one action on the
  * right. Below a comfortable width each entry stacks in the same order.
  */
@@ -38,7 +37,6 @@ function ResourceRow({ resource, linked, drawn, onLink }: { resource: ResourceEn
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h4 className="text-md font-semibold text-ink">{resource.name}</h4>
             <span className="text-sm leading-5 text-ink-50">{resource.provider}</span>
-            {resource.popular && <Badge tone="green">Popular</Badge>}
           </div>
           <p className="mt-0.5 text-sm leading-5 text-ink-soft">{resource.line}</p>
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -46,21 +44,18 @@ function ResourceRow({ resource, linked, drawn, onLink }: { resource: ResourceEn
             {resource.good_for.map((use) => (
               <Badge key={use}>{use}</Badge>
             ))}
-            <span className="ml-1 inline-flex items-center gap-1 text-xs leading-4.5 text-ink-50">
-              <MapPin className="size-3 shrink-0" strokeWidth={2} aria-hidden />
-              {resource.region}
-            </span>
           </div>
+          <AccountLine resource={resource} className="mt-2" />
         </div>
       </div>
 
-      <PriceLines resource={resource} aligned className="max-w-[21.5rem] @3xl:max-w-none" />
+      <PriceLines resource={resource} className="max-w-[21.5rem] @3xl:max-w-none" />
 
       <div className="flex @3xl:justify-end">
         {linked ? (
           <LinkedMark drawn={drawn} />
         ) : (
-          <Button size="sm" className="min-w-[5.5rem]" onClick={onLink} aria-label={`Link ${resource.name}`}>
+          <Button variant="secondary" size="sm" className="min-w-[5.5rem]" onClick={onLink} aria-label={`Link ${resource.name}`}>
             Link
           </Button>
         )}

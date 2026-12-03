@@ -2363,6 +2363,26 @@
         "title": "Licence",
         "type": "object"
       },
+      "LimitIn": {
+        "description": "A new monthly spending limit in US dollars; null: no limit.",
+        "properties": {
+          "monthly_limit": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Limit"
+          }
+        },
+        "title": "LimitIn",
+        "type": "object"
+      },
       "LinkIn": {
         "properties": {
           "api_key": {
@@ -2503,6 +2523,553 @@
           "uses"
         ],
         "title": "LinkedResourceOut",
+        "type": "object"
+      },
+      "MaskChoiceIn": {
+        "description": "The person's choice for one value in this conversation: ``send`` (always send it here),\n``hide`` (hide it for the rest of the conversation, \"Hide this\"), or None (AIOS decides).",
+        "properties": {
+          "choice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "send",
+                  "hide"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice"
+          },
+          "value": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "choice"
+        ],
+        "title": "MaskChoiceIn",
+        "type": "object"
+      },
+      "MaskDetail": {
+        "description": "One private detail found, with its real value (shown only on this computer).",
+        "properties": {
+          "action": {
+            "enum": [
+              "hidden",
+              "sent",
+              "age"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "always_send": {
+            "title": "Always Send",
+            "type": "boolean"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "hidden_by_you": {
+            "title": "Hidden By You",
+            "type": "boolean"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "category",
+          "key",
+          "action",
+          "locked",
+          "always_send",
+          "hidden_by_you"
+        ],
+        "title": "MaskDetail",
+        "type": "object"
+      },
+      "MaskMessage": {
+        "properties": {
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/MaskSegment"
+            },
+            "title": "Segments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "role",
+          "segments"
+        ],
+        "title": "MaskMessage",
+        "type": "object"
+      },
+      "MaskPlaceholder": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "MaskPlaceholder",
+        "type": "object"
+      },
+      "MaskPreviewIn": {
+        "description": "What would be sent: ``send`` a new message (``text``), ``regenerate`` the last question,\nor ``move`` the whole conversation to a linked model (``resource_id``, ``model_id``).",
+        "properties": {
+          "model_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          },
+          "scope": {
+            "default": "send",
+            "enum": [
+              "send",
+              "regenerate",
+              "move"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "send_once": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Send Once",
+            "type": "array"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 200000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "MaskPreviewIn",
+        "type": "object"
+      },
+      "MaskPreviewOut": {
+        "properties": {
+          "applies": {
+            "title": "Applies",
+            "type": "boolean"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "details": {
+            "items": {
+              "$ref": "#/components/schemas/MaskDetail"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/MaskMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "password": {
+            "title": "Password",
+            "type": "boolean"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "applies",
+          "messages",
+          "details",
+          "hidden",
+          "sent",
+          "counts",
+          "password"
+        ],
+        "title": "MaskPreviewOut",
+        "type": "object"
+      },
+      "MaskRecordOut": {
+        "description": "What one message looked like when it left this computer (\"What Claude received\").",
+        "properties": {
+          "hidden": {
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "placeholders": {
+            "items": {
+              "$ref": "#/components/schemas/MaskPlaceholder"
+            },
+            "title": "Placeholders",
+            "type": "array"
+          },
+          "sent_as_is": {
+            "title": "Sent As Is",
+            "type": "integer"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "text": {
+            "items": {
+              "$ref": "#/components/schemas/MaskSegment"
+            },
+            "title": "Text",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message_id",
+          "sent_at",
+          "model_id",
+          "model_name",
+          "text",
+          "placeholders",
+          "hidden",
+          "sent_as_is"
+        ],
+        "title": "MaskRecordOut",
+        "type": "object"
+      },
+      "MaskSegment": {
+        "description": "A piece of a message as the cloud model will receive it: plain text, or one detail\n(hidden as ``key``, or sent as it is).",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hidden",
+                  "sent",
+                  "age"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "MaskSegment",
+        "type": "object"
+      },
+      "MaskingCategory": {
+        "description": "One kind of private detail AIOS hides from linked third-party AI models.",
+        "properties": {
+          "by_organisation": {
+            "default": false,
+            "title": "By Organisation",
+            "type": "boolean"
+          },
+          "group": {
+            "default": "default",
+            "enum": [
+              "always_hidden",
+              "default",
+              "off"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "on",
+          "locked"
+        ],
+        "title": "MaskingCategory",
+        "type": "object"
+      },
+      "MaskingOut": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/MaskingCategory"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "health_check": {
+            "enum": [
+              "off",
+              "restricted",
+              "all"
+            ],
+            "title": "Health Check",
+            "type": "string"
+          },
+          "organisation_hide": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Organisation Hide",
+            "type": "array"
+          }
+        },
+        "required": [
+          "categories",
+          "health_check",
+          "enabled"
+        ],
+        "title": "MaskingOut",
+        "type": "object"
+      },
+      "MaskingPatch": {
+        "description": "Categories to switch on (true) or off (false); omitted ones stay as they are.",
+        "properties": {
+          "categories": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 40,
+            "title": "Categories",
+            "type": "object"
+          },
+          "health_check": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "restricted",
+                  "all"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Check"
+          }
+        },
+        "title": "MaskingPatch",
+        "type": "object"
+      },
+      "MaskingTermIn": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "hide",
+              "allow"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "term": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "term",
+          "kind"
+        ],
+        "title": "MaskingTermIn",
+        "type": "object"
+      },
+      "MaskingTermOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "hide",
+              "allow"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "term",
+          "kind",
+          "created_at"
+        ],
+        "title": "MaskingTermOut",
         "type": "object"
       },
       "MediaContentOut": {
@@ -2912,6 +3479,17 @@
             "title": "Conversation Id",
             "type": "string"
           },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2931,6 +3509,17 @@
               }
             ],
             "title": "Evidence Seq"
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden"
           },
           "id": {
             "title": "Id",
@@ -2974,6 +3563,17 @@
             ],
             "title": "Role",
             "type": "string"
+          },
+          "sent_as_is": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent As Is"
           },
           "status": {
             "enum": [
@@ -3153,6 +3753,34 @@
         "title": "ModelFit",
         "type": "object"
       },
+      "ModelPriceOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price_in": {
+            "title": "Price In",
+            "type": "number"
+          },
+          "price_out": {
+            "title": "Price Out",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "price_in",
+          "price_out"
+        ],
+        "title": "ModelPriceOut",
+        "type": "object"
+      },
       "ModelStatus": {
         "description": "The speech model: on this computer, or being downloaded (setup, Settings > Voice).",
         "properties": {
@@ -3324,6 +3952,34 @@
           "created_at"
         ],
         "title": "PackageRecordOut",
+        "type": "object"
+      },
+      "PriceListOut": {
+        "description": "The providers' list prices in US dollars (AIOS adds nothing), with the date they were\nchecked. ``stale``: more than 30 days old and no newer list could be fetched.",
+        "properties": {
+          "checked": {
+            "format": "date",
+            "title": "Checked",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPricesOut"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checked",
+          "stale",
+          "providers"
+        ],
+        "title": "PriceListOut",
         "type": "object"
       },
       "ProjectCreate": {
@@ -3523,6 +4179,28 @@
             "title": "At",
             "type": "string"
           },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
           "to": {
             "enum": [
               "local",
@@ -3538,6 +4216,72 @@
           "at"
         ],
         "title": "ProviderMoveOut",
+        "type": "object"
+      },
+      "ProviderPricesOut": {
+        "description": "One provider's list prices, as the price list on this computer has them.",
+        "properties": {
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "keys_site": {
+            "title": "Keys Site",
+            "type": "string"
+          },
+          "keys_url": {
+            "title": "Keys Url",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelPriceOut"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "prices_url": {
+            "title": "Prices Url",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "prices_url",
+          "keys_url",
+          "keys_site",
+          "headline",
+          "note",
+          "models"
+        ],
+        "title": "ProviderPricesOut",
         "type": "object"
       },
       "ProvidersStatus": {
@@ -3739,6 +4483,14 @@
               }
             ],
             "title": "Knowledge Ids"
+          },
+          "send_once": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Send Once",
+            "type": "array"
           }
         },
         "title": "RegenerateIn",
@@ -3913,6 +4665,14 @@
             },
             "maxItems": 50,
             "title": "Knowledge Ids",
+            "type": "array"
+          },
+          "send_once": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Send Once",
             "type": "array"
           },
           "text": {
@@ -5283,6 +6043,103 @@
         ]
       }
     },
+    "/conversations/{conversation_id}/masking/choices": {
+      "put": {
+        "operationId": "masking_choice_conversations__conversation_id__masking_choices_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaskChoiceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Always send a detail in this conversation, or hide it (Hide this)",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/conversations/{conversation_id}/masking/preview": {
+      "post": {
+        "operationId": "masking_preview_conversations__conversation_id__masking_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaskPreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaskPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What a send, Ask again or move would send to a cloud model, with what is hidden",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/conversations/{conversation_id}/messages": {
       "get": {
         "operationId": "list_messages_conversations__conversation_id__messages_get",
@@ -5422,6 +6279,57 @@
           }
         },
         "summary": "Send a message; the answer streams as Server-Sent Events",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/conversations/{conversation_id}/messages/{message_id}/masking": {
+      "get": {
+        "operationId": "masking_record_conversations__conversation_id__messages__message_id__masking_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaskRecordOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What a message looked like when it went to a cloud model",
         "tags": [
           "chat"
         ]
@@ -7943,6 +8851,48 @@
         ]
       }
     },
+    "/resources/prices": {
+      "get": {
+        "operationId": "price_list_resources_prices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The providers' list prices in US dollars, dated",
+        "tags": [
+          "resources"
+        ]
+      }
+    },
+    "/resources/prices/check": {
+      "post": {
+        "operationId": "check_prices_resources_prices_check_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Try to fetch a newer price list (Check again)",
+        "tags": [
+          "resources"
+        ]
+      }
+    },
     "/resources/{resource_id}": {
       "delete": {
         "operationId": "unlink_resources__resource_id__delete",
@@ -7973,6 +8923,56 @@
           }
         },
         "summary": "Unlink: remove the key; nothing is sent",
+        "tags": [
+          "resources"
+        ]
+      },
+      "patch": {
+        "operationId": "set_limit_resources__resource_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedResourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change the monthly spending limit",
         "tags": [
           "resources"
         ]
@@ -8250,6 +9250,66 @@
           }
         },
         "summary": "Change some settings; omitted fields stay as they are",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/masking": {
+      "get": {
+        "operationId": "get_masking_settings_masking_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaskingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Which private details are hidden from linked third-party AI models",
+        "tags": [
+          "settings"
+        ]
+      },
+      "patch": {
+        "operationId": "update_masking_settings_masking_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaskingPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaskingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch categories on or off; passwords and secrets cannot be switched off",
         "tags": [
           "settings"
         ]
@@ -9457,6 +10517,146 @@
         "summary": "Rename a workspace",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/workspaces/{workspace_id}/masking-terms": {
+      "get": {
+        "operationId": "list_masking_terms_workspaces__workspace_id__masking_terms_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MaskingTermOut"
+                  },
+                  "title": "Response List Masking Terms Workspaces  Workspace Id  Masking Terms Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Words this workspace always hides, or never hides, from linked AI models",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "operationId": "add_masking_term_workspaces__workspace_id__masking_terms_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaskingTermIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaskingTermOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add a word to the always-hide or never-hide list",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/workspaces/{workspace_id}/masking-terms/{term_id}": {
+      "delete": {
+        "operationId": "delete_masking_term_workspaces__workspace_id__masking_terms__term_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "term_id",
+            "required": true,
+            "schema": {
+              "title": "Term Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove a word from the lists",
+        "tags": [
+          "settings"
         ]
       }
     }

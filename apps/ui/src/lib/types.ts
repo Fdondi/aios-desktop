@@ -59,6 +59,9 @@ export interface Conversation {
 export interface ProviderDivider {
   to: ProviderType
   at: string
+  /** A move to a linked cloud model names the model (Option 1). */
+  model_id?: string | null
+  model_name?: string | null
 }
 
 export interface Message {
@@ -73,6 +76,11 @@ export interface Message {
   model_id: string | null
   prompt_tokens: number
   completion_tokens: number
+  /** An answer from a linked cloud model: estimated cost in US dollars at the provider's list price. */
+  cost?: number | null
+  /** Sent to a cloud AI model: private details hidden from it, and those sent as they are. */
+  hidden?: number | null
+  sent_as_is?: number | null
   created_at: string
   /** The evidence event has not been acknowledged by the writer yet (outbox replay pending). */
   evidence_pending?: boolean
@@ -477,27 +485,24 @@ export interface InstalledSkill {
   enabled: boolean
 }
 
-export type ResourceKind = 'model' | 'compute'
+export type ResourceKind = 'model' | 'video'
 
 export interface ResourceEntry {
   id: string
   kind: ResourceKind
   name: string
   provider: string
+  /** The provider's short name: "See Moonshot’s prices". */
+  short: string
   /** What it is good for, in one line. */
   line: string
   good_for: string[]
-  /** Where the provider runs it. */
-  region: string
-  /** "per million words in", "per hour"... */
-  unit: string
-  /** The provider's usual price for that unit, in euros. */
-  list_price: number
-  /** The price through AIOS for the same unit, in euros. */
-  price: number
-  /** A second price line where one applies, for example words out. */
-  price_out?: { unit: string; list_price: number; price: number }
-  popular?: boolean
+  /** Where the provider is based: "the United States". */
+  based: string
+  /** The key the person brings: "Anthropic API key". */
+  key: string
+  /** Where the person makes that key: "the Claude Console". The page itself is in the price list. */
+  console: string
 }
 
 /** A linked resource a conversation can be moved to (not a video resource). */
@@ -533,7 +538,7 @@ export interface LinkedResource {
   name?: string
   model_id?: string
   linked_at: string
-  /** Monthly spending limit in euros; null means none was set. */
+  /** Monthly spending limit in US dollars; null means none was set. */
   monthly_limit: number | null
   /** This month: tokens x the company's price per million tokens (0 while no price is set). */
   spent: number
@@ -551,4 +556,34 @@ export interface LinkedResource {
   video_seconds?: number
   /** A chat resource's models (the first is its default), with usage and price each. */
   models?: ResourceModel[]
+}
+
+/** The providers' own list prices in US dollars per million tokens (Option 1): AIOS adds nothing. */
+export interface ModelPrice {
+  id: string
+  name: string
+  price_in: number
+  price_out: number
+}
+
+export interface ProviderPrices {
+  /** The resource id: claude, chatgpt, ... */
+  id: string
+  provider: string
+  /** The provider's own price page, and where the person makes an API key. */
+  prices_url: string
+  keys_url: string
+  keys_site: string
+  /** The model the list row shows; null: no list price (Perplexity). */
+  headline: string | null
+  note: string | null
+  models: ModelPrice[]
+}
+
+export interface PriceList {
+  /** YYYY-MM-DD */
+  checked: string
+  /** More than 30 days old and no newer list could be fetched. */
+  stale: boolean
+  providers: ProviderPrices[]
 }

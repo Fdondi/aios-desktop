@@ -51,6 +51,12 @@ from aios_common.handshake import derive
 GATEWAY_PURPOSE = "aios/ipc/v1/gateway"
 
 
+# Why a linked cloud model did not answer: passed on to chat so the person sees which (Option 1).
+PASSED_ON = frozenset(
+    {"resource_key_rejected", "resource_no_credit", "resource_busy", "resource_unreachable"}
+)
+
+
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
     content: str = Field(max_length=1_000_000)
@@ -180,9 +186,13 @@ def create_gateway_app(
                     }
                     yield f"data: {json.dumps(tail)}\n\n"
                 yield "data: [DONE]\n\n"
-            except Exception:
+            except Exception as exc:
                 # The stream has started, so the status is already 200: say so in the stream.
-                yield f"data: {json.dumps({'error': {'code': 'engine_failed'}})}\n\n"
+                # A linked provider's refusal keeps its reason (key, credit, busy), never content.
+                code = getattr(exc, "code", None)
+                if code not in PASSED_ON:
+                    code = "engine_failed"
+                yield f"data: {json.dumps({'error': {'code': code}})}\n\n"
             finally:
                 close = getattr(chunks, "close", None)
                 if callable(close):

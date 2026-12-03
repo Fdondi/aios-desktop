@@ -316,6 +316,40 @@ export const LinkedResource = z.object({
 });
 export type LinkedResource = z.infer<typeof LinkedResource>;
 
+/** The providers' own list prices in US dollars per million tokens (Option 1): AIOS adds nothing. */
+export const ModelPrice = z.object({
+  id: z.string(),
+  name: z.string(),
+  price_in: z.number(),
+  price_out: z.number(),
+});
+export type ModelPrice = z.infer<typeof ModelPrice>;
+
+export const ProviderPrices = z.object({
+  /** The resource id: claude, chatgpt, ... */
+  id: z.string(),
+  provider: z.string(),
+  /** The provider's own price page ("See Anthropic's prices"). */
+  prices_url: z.string(),
+  /** Where the person makes an API key, and that page's site as the button names it. */
+  keys_url: z.string(),
+  keys_site: z.string(),
+  /** The model shown on the list row; null: no list price. */
+  headline: z.string().nullable(),
+  note: z.string().nullable(),
+  models: z.array(ModelPrice),
+});
+export type ProviderPrices = z.infer<typeof ProviderPrices>;
+
+export const PriceList = z.object({
+  /** The date the prices were checked (YYYY-MM-DD). */
+  checked: z.string(),
+  /** More than 30 days old and no newer list could be fetched. */
+  stale: z.boolean(),
+  providers: z.array(ProviderPrices),
+});
+export type PriceList = z.infer<typeof PriceList>;
+
 export const AllowlistEntry = z.object({
   id: z.string(),
   host: z.string(),
@@ -430,7 +464,15 @@ export const Conversation = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   last_message_preview: z.string().nullable(),
-  moves: z.array(z.object({ to: Provider, at: z.string() })),
+  /** model_id / model_name: a move to a linked cloud model names the model (Option 1). */
+  moves: z.array(
+    z.object({
+      to: Provider,
+      at: z.string(),
+      model_id: z.string().nullable().optional(),
+      model_name: z.string().nullable().optional(),
+    }),
+  ),
 });
 export type Conversation = z.infer<typeof Conversation>;
 
@@ -457,8 +499,109 @@ export const Message = z.object({
   evidence_seq: z.number().int().nullable(),
   previous_versions: z.array(z.string()),
   continued_from: z.string().nullable(),
+  /** An answer from a linked cloud model: its estimated cost in US dollars at the provider's
+   * list price (the provider's bill is the real figure). Null otherwise. */
+  cost: z.number().nullable().optional(),
+  /** A message sent to a cloud AI model: private details hidden from it, and those the person
+   * chose to send as they are. Null when it was not sent there. */
+  hidden: z.number().int().nullable().optional(),
+  sent_as_is: z.number().int().nullable().optional(),
 });
 export type Message = z.infer<typeof Message>;
+
+/* ---------------------------------------------------------------- prompt masking */
+/** Hiding private details before they reach a cloud AI model. */
+export const MaskAction = z.enum(["hidden", "sent", "age"]);
+export type MaskAction = z.infer<typeof MaskAction>;
+
+/** A piece of a message as the cloud model will receive it: text, or one detail. */
+export const MaskSegment = z.object({
+  text: z.string(),
+  key: z.string().nullable().optional(),
+  category: z.string().nullable().optional(),
+  action: MaskAction.nullable().optional(),
+  /** Preview only: the person's own text of this detail (to underline it in the message box). */
+  original: z.string().nullable().optional(),
+});
+export type MaskSegment = z.infer<typeof MaskSegment>;
+
+export const MaskMessage = z.object({ role: z.enum(["user", "assistant"]), segments: z.array(MaskSegment) });
+export type MaskMessage = z.infer<typeof MaskMessage>;
+
+/** One detail found, with its real value (shown only on this computer, in Review). */
+export const MaskDetail = z.object({
+  value: z.string(),
+  category: z.string(),
+  key: z.string().nullable(),
+  action: MaskAction,
+  locked: z.boolean(),
+  always_send: z.boolean(),
+  hidden_by_you: z.boolean(),
+});
+export type MaskDetail = z.infer<typeof MaskDetail>;
+
+export const MaskPreviewInput = z.object({
+  scope: z.enum(["send", "regenerate", "move"]),
+  text: z.string().max(200_000).optional(),
+  send_once: z.array(z.string().max(2000)).max(200).optional(),
+  resource_id: z.string().max(64).optional(),
+  model_id: z.string().max(100).optional(),
+});
+export type MaskPreviewInput = z.infer<typeof MaskPreviewInput>;
+
+export const MaskPreview = z.object({
+  applies: z.boolean(),
+  messages: z.array(MaskMessage),
+  details: z.array(MaskDetail),
+  hidden: z.number().int(),
+  sent: z.number().int(),
+  counts: z.record(z.string(), z.number().int()),
+  password: z.boolean(),
+});
+export type MaskPreview = z.infer<typeof MaskPreview>;
+
+/** What one message looked like when it went to a cloud model ("What Claude received"). */
+export const MaskRecord = z.object({
+  message_id: z.string(),
+  sent_at: z.string(),
+  model_id: z.string().nullable(),
+  model_name: z.string().nullable(),
+  text: z.array(MaskSegment),
+  placeholders: z.array(z.object({ key: z.string(), value: z.string() })),
+  hidden: z.number().int(),
+  sent_as_is: z.number().int(),
+});
+export type MaskRecord = z.infer<typeof MaskRecord>;
+
+export const MaskChoice = z.enum(["send", "hide"]).nullable();
+export type MaskChoice = z.infer<typeof MaskChoice>;
+
+export const MaskingCategory = z.object({
+  id: z.string(),
+  on: z.boolean(),
+  locked: z.boolean(),
+  group: z.enum(["always_hidden", "default", "off"]).optional(),
+  by_organisation: z.boolean().optional(),
+});
+export type MaskingCategory = z.infer<typeof MaskingCategory>;
+
+export const MaskingSettings = z.object({
+  categories: z.array(MaskingCategory),
+  health_check: z.enum(["off", "restricted", "all"]),
+  enabled: z.boolean(),
+  organisation_hide: z.array(z.string()).optional(),
+});
+export type MaskingSettings = z.infer<typeof MaskingSettings>;
+
+export const MaskingTerm = z.object({
+  id: z.string(),
+  workspace_id: z.string(),
+  term: z.string(),
+  kind: z.enum(["hide", "allow"]),
+  created_at: z.string(),
+});
+export type MaskingTerm = z.infer<typeof MaskingTerm>;
+
 
 export const Exchange = z.object({ user: Message.nullable(), assistant: Message });
 export type Exchange = z.infer<typeof Exchange>;
@@ -873,6 +1016,13 @@ export interface AiosBridge {
     checkForUpdates(): Promise<Settings>;
     /** Asks the model mirror which catalogue it offers (a manual check). */
     checkCatalogue(): Promise<CatalogueCheck>;
+    /** What is hidden before a message goes to a cloud AI model. */
+    masking(): Promise<MaskingSettings>;
+    updateMasking(categories: Record<string, boolean>): Promise<MaskingSettings>;
+    /** A workspace's "Always hide" (hide) and "Never hide" (allow) lists. */
+    maskingTerms(workspaceId: string): Promise<MaskingTerm[]>;
+    addMaskingTerm(workspaceId: string, term: string, kind: "hide" | "allow"): Promise<MaskingTerm>;
+    removeMaskingTerm(workspaceId: string, termId: string): Promise<void>;
   };
   workspaces: {
     /** Oldest first. */
@@ -912,9 +1062,16 @@ export interface AiosBridge {
     messages(id: string): Promise<Message[]>;
     /** `knowledgeIds`: documents from My secure knowledge whose text goes with the question. */
     /** ``allowed``: the person pressed "Allow once" (a linked resource asks every time). */
-    send(id: string, text: string, knowledgeIds?: string[], allowed?: boolean): Promise<Exchange>;
+    /** ``sendOnce``: details the person chose to send as they are, this time only (Review). */
+    send(id: string, text: string, knowledgeIds?: string[], allowed?: boolean, sendOnce?: string[]): Promise<Exchange>;
     /** ``knowledgeIds``: documents to ask it with again (those chosen in the composer). */
-    regenerate(id: string, allowed?: boolean, knowledgeIds?: string[]): Promise<Exchange>;
+    regenerate(id: string, allowed?: boolean, knowledgeIds?: string[], sendOnce?: string[]): Promise<Exchange>;
+    /** What a send, Ask again or move would send to a cloud model, with what is hidden. */
+    maskingPreview(id: string, input: MaskPreviewInput): Promise<MaskPreview>;
+    /** "Always send in this conversation" (send), "Hide this" (hide), or back to AIOS (null). */
+    maskingChoice(id: string, value: string, choice: MaskChoice): Promise<void>;
+    /** What a sent message looked like when it left this computer. */
+    maskingRecord(id: string, messageId: string): Promise<MaskRecord>;
     /** GET /conversations/{id}/generation: answering now, its phase and the answer so far. */
     generation(id: string): Promise<GenerationState>;
     /** POST /conversations/{id}/stop: end the answer; the words so far are kept. */
@@ -934,6 +1091,14 @@ export interface AiosBridge {
     /** Links with the API key on the clipboard (read by Electron main, never by the window). */
     link(id: string, monthlyLimit: number | null): Promise<LinkedResource>;
     unlink(id: string): Promise<void>;
+    /** A new monthly spending limit in US dollars; null: no limit. */
+    setLimit(id: string, monthlyLimit: number | null): Promise<LinkedResource>;
+    /** The providers' list prices on this computer, dated. */
+    prices(): Promise<PriceList>;
+    /** Try to fetch a newer price list (Check again). */
+    checkPrices(): Promise<PriceList>;
+    /** Opens a provider's own page (prices or API keys) in the browser. Only provider sites. */
+    openPage(url: string): Promise<boolean>;
   };
   skills: {
     list(): Promise<Skills>;

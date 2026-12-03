@@ -12,8 +12,15 @@ from collections.abc import Callable
 from sqlalchemy.orm import Session
 
 from aios_backend import linked_config as config
+from aios_backend import prices
 from aios_backend.apps.resources import repository as repo
-from aios_backend.apps.resources.schemas import LinkedResourceOut, ResourceModelOut
+from aios_backend.apps.resources.schemas import (
+    LinkedResourceOut,
+    ModelPriceOut,
+    PriceListOut,
+    ProviderPricesOut,
+    ResourceModelOut,
+)
 from aios_backend.errors import AppError, not_found
 from aios_common.logging import get_logger, log_event
 from db.base import utcnow
@@ -61,13 +68,16 @@ def _out(session: Session, row: LinkedResource) -> LinkedResourceOut:
             price_in=row.price_in,
         )
     since = config.month_start(utcnow())
-    prices = repo.model_prices(session, config.model_ids(row.id))
+    ids = config.model_ids(row.id)
+    # The provider's list price for each model (Option 1); an operator's own price wins.
+    own_prices = repo.model_prices(session, ids)
+    list_prices = prices.model_prices(row.id, ids, own_prices)
     fallback = (row.price_in, row.price_out)
     models = []
     for mid in config.model_ids(row.id):
         m = config.Model(mid, config.model_name(row.id, mid))
         tokens_in, tokens_out, _ = repo.usage(session, m.id, since)
-        price_in, price_out = prices.get(m.id, (None, None))
+        price_in, price_out = list_prices.get(m.id, (None, None))
         own = price_in is not None or price_out is not None
         models.append(
             ResourceModelOut(
@@ -143,11 +153,10 @@ def link(
     check: Check,
     models: ModelList | None = None,
 ) -> LinkedResourceOut:
-    """Link with the key an operator stored on this computer if there is one (the person only
-    presses Link), else with the key the person copied."""
+    """Link with the key the person copied (Option 1: their own account; AIOS provides no key)."""
     if not config.linkable(resource_id):
         raise not_found("resource")
-    key = (config.provisioned_key(resource_id) or api_key or "").strip()
+    key = (api_key or "").strip()
     if not key:
         raise AppError("resource_key_missing", 400)
     if not config.valid_key(key):
@@ -180,3 +189,44 @@ def unlink(session: Session, resource_id: str) -> None:
     if row is not None:
         repo.delete(session, row)
     log_event(log, "resource_unlinked")
+
+
+def set_limit(session: Session, resource_id: str, monthly_limit: float | None) -> LinkedResourceOut:
+    """Change a linked resource's monthly spending limit (US dollars; None: no limit)."""
+    row = repo.get(session, resource_id)
+    if row is None or not config.stored_key(resource_id):
+        raise not_found("resource")
+    row.monthly_limit = monthly_limit
+    session.flush()
+    log_event(log, "resource_limit_changed")
+    return _out(session, row)
+
+
+def price_list(session: Session, check: bool = False) -> PriceListOut:
+    """The providers' list prices on this computer. ``check``: first try to fetch a newer list
+    (Check again). Otherwise a stale list is checked once a day while checks for updates are on."""
+    if check:
+        prices.check_again()
+    else:
+        prices.check_if_stale(repo.setting_flag(session, "update_check"))
+    found = prices.current()
+    return PriceListOut(
+        checked=found.checked,
+        stale=found.stale(),
+        providers=[
+            ProviderPricesOut(
+                id=p.id,
+                provider=p.provider,
+                prices_url=p.prices_url,
+                keys_url=p.keys_url,
+                keys_site=p.keys_site,
+                headline=p.headline,
+                note=p.note,
+                models=[
+                    ModelPriceOut(id=m.id, name=m.name, price_in=m.price_in, price_out=m.price_out)
+                    for m in p.models
+                ],
+            )
+            for p in found.providers.values()
+        ],
+    )

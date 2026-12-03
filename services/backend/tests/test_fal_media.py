@@ -291,3 +291,30 @@ def test_usage_counts_seconds_and_the_limit_stops_videos(api: TestClient, db: Da
     assert row["spent"] == pytest.approx(seconds * 0.5)
     resp = api.post(f"/projects/{pid}/media", json={**VIDEO, "confirmed": True})
     assert resp.status_code == 409 and resp.json() == {"error": "resource_limit_reached"}
+
+
+def test_ac_pm_10_video_prompts_for_a_linked_model_are_masked(
+    api: TestClient, fal: FakeFal, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Prompt masking: the prompt and negative prompt go to fal masked; AIOS keeps them as
+    written; the event holds counts only."""
+    caplog.set_level(logging.DEBUG)
+    _link(api)
+    pid = _project(api)
+    prompt = "A drone shot over the office of maria.rossi@example.com at 12 Via Roma"
+    negative = "no card 4111 1111 1111 1111 on screen"
+    resp = api.post(
+        f"/projects/{pid}/media",
+        json={**VIDEO, "prompt": prompt, "negative_prompt": negative, "confirmed": True},
+    )
+    assert resp.status_code == 201, resp.text
+    submitted = [r for r in fal.requests if r.method == "POST"][-1]
+    sent = submitted.content.decode("utf-8")
+    assert "maria.rossi@example.com" not in sent and "12 Via Roma" not in sent
+    assert "4111 1111 1111 1111" not in sent
+    assert "[EMAIL_1]" in sent and "[ADDRESS_1]" in sent and "[CARD_1]" in sent
+    assert resp.json()["prompt"] == prompt  # kept as written
+    asked = [e for e in api.get("/evidence").json() if e["event_type"] == "media_requested"][-1]
+    masked = {k: v for k, v in asked["payload"].items() if k.startswith("masked_")}
+    assert masked == {"masked_address": 1, "masked_card": 1, "masked_email": 1}
+    assert "maria.rossi" not in caplog.text

@@ -13,6 +13,8 @@ from db.models import (
     KnowledgeDoc,
     LinkedModelPrice,
     LinkedResource,
+    MaskingRecord,
+    MaskingValue,
     Message,
     Project,
     ProviderMove,
@@ -96,6 +98,7 @@ def delete(session: Session, row: object) -> None:
 
 
 default_model_id = lookups.default_model_id
+masking_rules = lookups.masking_rules
 
 
 def linked_resource(session: Session, resource_id: str) -> LinkedResource | None:
@@ -130,3 +133,34 @@ def model_prices(
         select(LinkedModelPrice).where(LinkedModelPrice.model_id.in_(model_ids))
     ).all()
     return {r.model_id: (r.price_in, r.price_out) for r in rows}
+
+
+# ------------------------------------------------------------------ prompt masking
+def masking_values(session: Session, conversation_id: str) -> list[MaskingValue]:
+    return list(
+        session.scalars(
+            select(MaskingValue)
+            .where(MaskingValue.conversation_id == conversation_id)
+            .order_by(MaskingValue.created_at, MaskingValue.id)
+        )
+    )
+
+
+def add_masking_value(session: Session, row: MaskingValue) -> None:
+    session.add(row)
+
+
+def masking_record(session: Session, message_id: str) -> MaskingRecord | None:
+    return session.get(MaskingRecord, message_id)
+
+
+def put_masking_record(session: Session, row: MaskingRecord) -> None:
+    session.merge(row)
+
+
+def masking_records(session: Session, message_ids: list[str]) -> list[MaskingRecord]:
+    if not message_ids:
+        return []
+    return list(
+        session.scalars(select(MaskingRecord).where(MaskingRecord.message_id.in_(message_ids)))
+    )

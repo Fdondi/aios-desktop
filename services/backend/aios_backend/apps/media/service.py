@@ -22,6 +22,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from aios_backend import linked_config as linked
+from aios_backend import privacy
 from aios_backend.apps.media import repository as repo
 from aios_backend.apps.media.models import MediaItem
 from aios_backend.apps.media.schemas import (
@@ -44,6 +45,7 @@ from aios_backend.media import (
     safe_code,
 )
 from db.base import utcnow
+from db.models import Project
 
 # Jobs still running are checked when a list is read; at most this many per read, newest first.
 REFRESH_PER_LIST = 5
@@ -138,11 +140,14 @@ def create(
     if asked_now and not body.confirmed:
         raise AppError("confirmation_required", 400)
     provider = linked.PROVIDER if resource else "company"
+    # A linked third-party video model gets the prompts masked (AC-PM-10); the company server gets
+    # them as written. The item keeps the real prompts, like a chat keeps the real message.
+    prompt, negative, counts = _masked_prompts(session, project, body, resource)
     job = MediaJob(
         kind=body.kind,
         model=body.model,
-        prompt=body.prompt,
-        negative_prompt=body.negative_prompt or None,
+        prompt=prompt,
+        negative_prompt=negative,
         width=body.width,
         height=body.height,
         seed=body.seed if body.seed is not None else secrets.randbelow(MAX_SEED + 1),
@@ -158,8 +163,8 @@ def create(
         project_id=project_id,
         kind=job.kind,
         model=job.model,
-        prompt=job.prompt,
-        negative_prompt=job.negative_prompt,
+        prompt=body.prompt,
+        negative_prompt=body.negative_prompt or None,
         width=job.width,
         height=job.height,
         frames=job.frames,
@@ -194,10 +199,33 @@ def create(
     }
     if item.frames is not None:
         body_fields["frames"] = item.frames
+    for category, n in counts.items():  # details hidden per kind, counts only
+        body_fields[f"masked_{category}"] = n
     repo.record_event(session, "media_requested", project_id=project_id, body=body_fields)
     if remote.status not in PENDING:  # the server answered with a finished job at once
         _refresh(session, media, item)
     return _out(item)
+
+
+def _masked_prompts(
+    session: Session, project: Project, body: MediaCreate, resource: bool
+) -> tuple[str, str | None, dict[str, int]]:
+    """The prompt and negative prompt as they go out, and the counts of what was hidden. If
+    masking fails, nothing is sent (fail closed)."""
+    negative = body.negative_prompt or None
+    if not resource:
+        return body.prompt, negative, {}
+    off, hide, allow, _health = repo.masking_rules(session, project.workspace_id)
+    texts = [{"role": "user", "content": body.prompt}]
+    if negative is not None:
+        texts.append({"role": "user", "content": negative})
+    try:
+        masked = privacy.mask(texts, privacy.policy(off, hide, allow), instruct=False)
+    except Exception as exc:
+        raise AppError("masking_failed", 422) from exc
+    out = [m["content"] for m in masked.messages]
+    counts = {k.lower(): n for k, n in sorted(masked.counts.items())}
+    return out[0], out[1] if negative is not None else None, counts
 
 
 def _within_limit(session: Session, resource_id: str) -> None:

@@ -185,16 +185,15 @@ def test_the_key_check_reports_a_wrong_key() -> None:
     assert linked.check(RID, KEY, transport=unlisted) == "resource_model_not_listed"
 
 
-def test_link_uses_the_key_an_operator_stored(
+def test_only_the_key_the_person_copied_is_used(
     resources: TestClient, keystore: dict[str, str]
 ) -> None:
-    """The person only presses Link: no key in the request, the operator's key is used."""
-    keystore[linked_config.provisioned_name(RID)] = KEY
+    """Option 1: the person links their own account. A key an operator once stored on this
+    computer is never used; without a copied key, linking says so."""
+    keystore["resource-deepseek-v4-provisioned-key"] = KEY
     resp = resources.post(f"/resources/{RID}/link", json={"monthly_limit": None})
-    assert resp.status_code == 200
-    assert keystore[linked_config.key_name(RID)] == KEY
-    resources.delete(f"/resources/{RID}")  # unlinking keeps the operator's key for next time
-    assert linked_config.provisioned_name(RID) in keystore
+    assert resp.status_code == 400 and resp.json()["error"] == "resource_key_missing"
+    assert linked_config.key_name(RID) not in keystore
 
 
 def test_link_without_any_key_says_so(resources: TestClient) -> None:
@@ -300,12 +299,11 @@ def test_the_allowlist_opens_each_linked_resource_alone(
         assert (host, 443) not in net.FIXED  # only that resource's own client may reach it
 
 
-def test_usage_counts_tokens_and_cost_this_month(resources: TestClient, db: Database) -> None:
+def test_usage_counts_tokens_and_cost_this_month(resources: TestClient) -> None:
+    """Cost is AIOS's estimate at the provider's list price (Option 1): Kimi K3 at $3 read and
+    $15 written per million tokens."""
     conv = _conversation(resources)
     resources.post(f"/resources/{KIMI}/link", json={"api_key": KEY})
-    with db.session() as session:
-        resource_service.set_price(session, KIMI, per_million_in=2.0, per_million_out=8.0)
-        session.commit()
     resources.post(
         f"/conversations/{conv}/provider",
         json={"to": "resource", "resource_id": KIMI, "confirmed": True},
@@ -313,18 +311,28 @@ def test_usage_counts_tokens_and_cost_this_month(resources: TestClient, db: Data
     resources.post(f"/conversations/{conv}/messages", json={"text": "Hello", "allowed": True})
     row = resources.get("/resources").json()[0]
     assert row["tokens_in"] > 0 and row["tokens_out"] > 0 and row["uses"] == 1
-    expected = (row["tokens_in"] * 2.0 + row["tokens_out"] * 8.0) / 1_000_000
+    expected = (row["tokens_in"] * 3.0 + row["tokens_out"] * 15.0) / 1_000_000
     assert row["spent"] == pytest.approx(expected)
-    assert row["price_in"] == 2.0 and row["price_out"] == 8.0
+    assert row["models"][0]["price_in"] == 3.0 and row["models"][0]["price_out"] == 15.0
 
 
-def test_without_a_price_only_tokens_are_counted(resources: TestClient) -> None:
+def test_without_a_list_price_only_tokens_are_counted(resources: TestClient) -> None:
+    """A model the price list does not name (GPT-6.2 Astra here) counts tokens only."""
     conv = _conversation(resources)
-    resources.post(f"/resources/{GEMINI}/link", json={"api_key": KEY})
-    resources.post(f"/conversations/{conv}/provider", json={"to": "resource", "confirmed": True})
+    resources.post("/resources/chatgpt/link", json={"api_key": KEY})
+    resources.post(
+        f"/conversations/{conv}/provider",
+        json={
+            "to": "resource",
+            "resource_id": "chatgpt",
+            "model_id": "gpt-6.2-astra",
+            "confirmed": True,
+        },
+    )
     resources.post(f"/conversations/{conv}/messages", json={"text": "Hello", "allowed": True})
     row = resources.get("/resources").json()[0]
-    assert row["tokens_out"] > 0 and row["spent"] == 0 and row["price_in"] is None
+    astra = next(m for m in row["models"] if m["id"] == "gpt-6.2-astra")
+    assert astra["tokens_out"] > 0 and astra["spent"] == 0 and astra["price_in"] is None
 
 
 def test_the_monthly_limit_stops_sending(resources: TestClient, db: Database) -> None:

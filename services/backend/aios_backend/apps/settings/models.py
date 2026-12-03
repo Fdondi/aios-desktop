@@ -29,6 +29,12 @@ class UserSettings(Timestamps, Base):
     # Voice: the languages the person speaks, main first, as Whisper codes joined by commas
     # ("it,en"). Null until chosen: the window then suggests the computer's languages.
     voice_languages: Mapped[str | None] = mapped_column(String(32))
+    # Prompt masking: the categories the person switched off, joined by commas ("EMAIL,PHONE").
+    # Null: every category is masked (the default). Passwords and secrets cannot be switched off.
+    masking_off: Mapped[str | None] = mapped_column(String(300))
+    # Prompt masking, layer D: ask the local model for health details before a message goes to a
+    # linked model. "off", "restricted" (Restricted projects only) or "all". Null: "restricted".
+    masking_health_check: Mapped[str | None] = mapped_column(String(16))
     # Results of the checks. Null until a check has run.
     last_update_check: Mapped[datetime | None] = mapped_column(UTCDateTime)
     update_available_version: Mapped[str | None] = mapped_column(String(32))

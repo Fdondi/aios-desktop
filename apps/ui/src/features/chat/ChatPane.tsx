@@ -95,14 +95,14 @@ export function ChatPane({ conversation, project, onBack }: { conversation: Conv
 
   // Dividers: summaries and moves between this computer and the company server are placed by position and time.
   const rendered = useMemo(() => {
-    const items: Array<{ kind: 'day'; key: string; label: string } | { kind: 'summary'; key: string } | { kind: 'move'; key: string; to: ProviderType; at: string } | { kind: 'message'; key: string; message: Message }> = []
+    const items: Array<{ kind: 'day'; key: string; label: string } | { kind: 'summary'; key: string } | { kind: 'move'; key: string; to: ProviderType; at: string; modelName?: string | null } | { kind: 'message'; key: string; message: Message }> = []
     const moves = [...(conversation.moves ?? [])].sort((a, b) => a.at.localeCompare(b.at))
     let moveIdx = 0
     let lastDay = ''
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i]
       while (moveIdx < moves.length && moves[moveIdx].at <= m.created_at) {
-        items.push({ kind: 'move', key: `move-${moveIdx}`, to: moves[moveIdx].to, at: moves[moveIdx].at })
+        items.push({ kind: 'move', key: `move-${moveIdx}`, to: moves[moveIdx].to, at: moves[moveIdx].at, modelName: moves[moveIdx].model_name })
         moveIdx++
       }
       const day = dayLabel(m.created_at)
@@ -114,7 +114,7 @@ export function ChatPane({ conversation, project, onBack }: { conversation: Conv
       if (summary && summary.covers_until_message_id === m.id) items.push({ kind: 'summary', key: `summary-${m.id}` })
     }
     while (moveIdx < moves.length) {
-      items.push({ kind: 'move', key: `move-${moveIdx}`, to: moves[moveIdx].to, at: moves[moveIdx].at })
+      items.push({ kind: 'move', key: `move-${moveIdx}`, to: moves[moveIdx].to, at: moves[moveIdx].at, modelName: moves[moveIdx].model_name })
       moveIdx++
     }
     return items
@@ -199,7 +199,7 @@ export function ChatPane({ conversation, project, onBack }: { conversation: Conv
             rendered.map((item) => {
               if (item.kind === 'day') return <DayDivider key={item.key} label={item.label} />
               if (item.kind === 'summary') return <SummaryDivider key={item.key} />
-              if (item.kind === 'move') return <MoveDivider key={item.key} to={item.to} at={item.at} />
+              if (item.kind === 'move') return <MoveDivider key={item.key} to={item.to} at={item.at} modelName={item.modelName} />
               const m = item.message
               if (m.role === 'user') return <UserMessage key={m.id} message={m} highlighted={highlightId === m.id} askedWith={askedWith[m.id]} />
               return (
@@ -262,9 +262,10 @@ function SummaryDivider() {
   )
 }
 
-function MoveDivider({ to, at }: { to: ProviderType; at: string }) {
-  // With several linked models the line does not know which one; it names it only when there is one.
-  const linkedName = useExtras((s) => { const chat = s.linkedResources.filter(isChatResource); return chat.length === 1 ? chat[0]?.name : undefined }) ?? 'a linked cloud AI model'
+function MoveDivider({ to, at, modelName }: { to: ProviderType; at: string; /** The linked cloud model it moved to (Option 1). */ modelName?: string | null }) {
+  // Older moves did not keep the model: then the line names the linked resource only when there is one.
+  const onlyLinked = useExtras((s) => { const chat = s.linkedResources.filter(isChatResource); return chat.length === 1 ? chat[0]?.name : undefined })
+  const linkedName = modelName ?? onlyLinked ?? 'a linked cloud AI model'
   const away = to !== 'local'
   const where = to === 'resource' ? linkedName : 'the company server'
   return (

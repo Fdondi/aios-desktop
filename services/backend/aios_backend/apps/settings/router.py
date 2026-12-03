@@ -6,6 +6,10 @@ from fastapi import APIRouter, status
 from aios_backend.apps.settings import service
 from aios_backend.apps.settings.schemas import (
     AllowlistEntry,
+    MaskingOut,
+    MaskingPatch,
+    MaskingTermIn,
+    MaskingTermOut,
     SettingsOut,
     SettingsPatch,
     SupportBundleIn,
@@ -59,3 +63,48 @@ def support_bundle(body: SupportBundleIn, settings: AppSettings) -> SupportBundl
 @router.get("/system/info", summary="Version, data folders and licences (About, Data)")
 def system_info(settings: AppSettings) -> SystemInfo:
     return service.info(settings)
+
+
+# ------------------------------------------------------------------ prompt masking
+@router.get(
+    "/settings/masking",
+    summary="Which private details are hidden from linked third-party AI models",
+)
+def get_masking(session: DbSession, settings: AppSettings) -> MaskingOut:
+    return service.masking(session, settings.prompt_masking)
+
+
+@router.patch(
+    "/settings/masking",
+    summary="Switch categories on or off; passwords and secrets cannot be switched off",
+)
+def update_masking(body: MaskingPatch, session: DbSession, settings: AppSettings) -> MaskingOut:
+    return service.update_masking(
+        session, body.categories, body.health_check, settings.prompt_masking
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/masking-terms",
+    summary="Words this workspace always hides, or never hides, from linked AI models",
+)
+def list_masking_terms(workspace_id: str, session: DbSession) -> list[MaskingTermOut]:
+    return service.masking_terms(session, workspace_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/masking-terms",
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a word to the always-hide or never-hide list",
+)
+def add_masking_term(workspace_id: str, body: MaskingTermIn, session: DbSession) -> MaskingTermOut:
+    return service.add_masking_term(session, workspace_id, body.term, body.kind)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/masking-terms/{term_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a word from the lists",
+)
+def delete_masking_term(workspace_id: str, term_id: str, session: DbSession) -> None:
+    service.delete_masking_term(session, workspace_id, term_id)

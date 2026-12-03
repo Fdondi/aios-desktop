@@ -48,6 +48,42 @@ def setting_flag(session: Session, name: str) -> bool:
     return name != "safe_mode_cpu" if value is None else bool(value)
 
 
+# Prompt-masking categories not hidden until switched on (aios_backend.privacy.rules.DEFAULT_OFF;
+# db does not import the backend).
+DEFAULT_MASKING_OFF = ("COMPANY", "PLACE", "HEALTH", "AGE")
+
+
+def masking_rules(
+    session: Session, workspace_id: str | None
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str]:
+    """Prompt masking for one workspace: (categories switched off in Settings, words always
+    hidden, words never hidden, the local-model health check: off | restricted | all). Read by
+    chat and media; settings edits them."""
+    row = session.execute(
+        text("SELECT masking_off, masking_health_check FROM settings WHERE id = 1")
+    ).first()
+    off, health = (row[0], row[1]) if row is not None else (None, None)
+    hide: list[str] = []
+    allow: list[str] = []
+    if workspace_id is not None:
+        rows = session.execute(
+            text("SELECT kind, term FROM masking_terms WHERE workspace_id = :w"),
+            {"w": workspace_id},
+        )
+        for kind, term in rows:
+            (hide if kind == "hide" else allow).append(str(term))
+    # Nothing saved yet: the defaults (company names, places, health and ages are not hidden).
+    # "-" is a saved choice of nothing switched off.
+    offs = (
+        tuple(c for c in off.split(",") if c and c != "-")
+        if isinstance(off, str)
+        else DEFAULT_MASKING_OFF
+    )
+    # The local-model health check is left out of the first version: off unless switched on.
+    mode = health if health in ("off", "restricted", "all") else "off"
+    return offs, tuple(hide), tuple(allow), mode
+
+
 def catalogue_version(session: Session) -> str | None:
     """The catalogue version recorded by the last catalogue check (table of apps/settings)."""
     value = session.execute(text("SELECT catalogue_version FROM settings WHERE id = 1")).scalar()

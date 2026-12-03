@@ -4,6 +4,7 @@
  * dismissed. Nothing here is sample data, and nothing here changes backend state: changes go through
  * `@/lib/api`, which calls the backend and reloads what it touched.
  */
+import type { AllowOnceQuestion } from './allowOnce'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type {
@@ -108,7 +109,9 @@ export interface AppState {
   generation: Generation | null
   continueLocally: ContinueLocallyPrompt | null
   /** "Allow once": a send to a linked resource waits for the person (Resources page design). */
-  allowOnce: { conversation_id: string; again: boolean } | null
+  allowOnce: AllowOnceQuestion | null
+  /** Why a linked cloud model did not answer the last message (Option 1): shown above the box. */
+  resourceRefusal: { conversation_id: string; code: string } | null
   modelChoice: ModelChoicePrompt | null
   fallbackNotice: { at: string; dismissed: boolean } | null
   recoveryKey: string | null
@@ -218,6 +221,7 @@ export const useStore = create<Store>()((set, get) => {
     generation: null,
     continueLocally: null,
     allowOnce: null,
+    resourceRefusal: null,
     modelChoice: null,
     fallbackNotice: null,
     recoveryKey: null,

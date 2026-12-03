@@ -79,8 +79,19 @@ function Recommendation({ task, linkedIds, linkedHere, onLink }: { task: GuideTa
   const navigate = useNavigate()
   const suggestions = task.suggest.map((id) => resourceById(id)).filter((r): r is ResourceEntry => !!r)
 
+  // The honest answer when no AI model that can be linked does this job.
+  if (!task.local && suggestions.length === 0) {
+    return (
+      <div>
+        <p className="text-sm leading-5 text-ink-soft">For {task.job}</p>
+        <h3 className="mt-0.5 text-lg font-semibold leading-6 text-ink">Not in AIOS yet.</h3>
+        <p className="mt-1 max-w-xl text-sm leading-5 text-ink-soft">{task.why}</p>
+      </div>
+    )
+  }
+
   // The honest answer: nothing extra is needed.
-  if (task.local || suggestions.length === 0) {
+  if (task.local) {
     return (
       <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
         <div className="flex min-w-[min(100%,20rem)] flex-1 items-start gap-4">
@@ -132,7 +143,7 @@ function Suggestion({ resource, best, linked, drawn, onLink }: { resource: Resou
         <div className="min-w-0 flex-1">
           <h4 className="text-base font-semibold leading-5 text-ink">{resource.name}</h4>
           <p className="mt-0.5 text-xs leading-4.5 text-ink-50">
-            {resource.provider} · {resource.region}
+            {resource.provider} · based in {resource.based}
           </p>
         </div>
       </div>

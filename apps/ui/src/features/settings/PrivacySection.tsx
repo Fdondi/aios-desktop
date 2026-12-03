@@ -12,6 +12,7 @@ import { BUILT_IN_RULES } from '@/data/stack'
 import { Badge, StatusDot } from '@/components/ui/chips'
 import { Ledger, NumberedList, PanelNote, PathValue, SettingGroup, SettingPanel } from './SettingRow'
 import { Advanced } from './shared'
+import { MaskingSection } from './MaskingSection'
 import { platform } from '@/lib/platform'
 
 const LIMITS = [
@@ -257,6 +258,9 @@ export function PrivacySection() {
           </SettingPanel>
         </SettingGroup>
       </Advanced>
+
+      {/* New: what is hidden before a message goes to a cloud AI model. The cards above stay as they are. */}
+      <MaskingSection />
     </>
   )
 }

@@ -45,6 +45,26 @@ from aios_common.handshake import derive
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testserver"}
 
 
+class ProviderRefused(EngineError):
+    """The model did not answer. ``code`` is ``engine_failed``, or for a linked cloud model why
+    its provider refused (``resource_key_rejected``, ``resource_no_credit``, ``resource_busy``,
+    ``resource_unreachable``)."""
+
+    PASSED_ON = frozenset(
+        {"resource_key_rejected", "resource_no_credit", "resource_busy", "resource_unreachable"}
+    )
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+    @classmethod
+    def from_event(cls, event: dict[str, Any]) -> "ProviderRefused":
+        error = event.get("error")
+        code = error.get("code") if isinstance(error, dict) else None
+        return cls(code if code in cls.PASSED_ON else "engine_failed")
+
+
 class ProviderRouter:
     """An ``AnswerSource`` for chat that answers through the gateway."""
 
@@ -115,7 +135,7 @@ class ProviderRouter:
                         return
                     event = json.loads(data)
                     if "error" in event:
-                        raise EngineError("engine_failed")
+                        raise ProviderRefused.from_event(event)
                     usage = event.get("usage")
                     if isinstance(usage, dict):
                         prompt, completion = (
