@@ -2,7 +2,7 @@ import * as React from 'react'
 import { Building2, Cloud, Globe, Lock, MonitorSmartphone } from 'lucide-react'
 import { useExtras } from '@/lib/extras'
 import { cn } from '@/lib/cn'
-import { isChatResource, resourceForModel, type Classification, type ProviderType } from '@/lib/types'
+import { isChatResource, resourceForModel, resourceModels, type Classification, type ProviderType } from '@/lib/types'
 
 /* ---------------- Badge ---------------- */
 
@@ -78,8 +78,10 @@ export function ClassChip({ value, size = 'sm', className, labelled = true }: { 
 export function ProviderBadge({ provider, model, size = 'sm', className, muted }: { provider: ProviderType; model?: string; size?: 'sm' | 'md'; className?: string; muted?: boolean }) {
   const isLocal = provider === 'local'
   const isResource = provider === 'resource'
-  const linkedName = useExtras((s) => (resourceForModel(s.linkedResources, model) ?? s.linkedResources.find(isChatResource))?.name)
-  const label = isLocal ? 'This computer' : isResource ? (linkedName ?? 'Linked AI model') : 'Company server'
+  const linked = useExtras((s) => resourceForModel(s.linkedResources, model) ?? s.linkedResources.find(isChatResource))
+  const label = isLocal ? 'This computer' : isResource ? (linked?.name ?? 'Linked AI model') : 'Company server'
+  // A linked cloud model is named as the person picked it ("Claude Sonnet 5.5"), not by its id.
+  const shown = isResource && linked && model ? (resourceModels(linked).find((m) => m.id === model)?.name ?? model) : model
   return (
     <span
       className={cn(
@@ -93,10 +95,10 @@ export function ProviderBadge({ provider, model, size = 'sm', className, muted }
     >
       {isLocal ? <MonitorSmartphone className="size-3" aria-hidden /> : isResource ? <Cloud className="size-3" aria-hidden /> : <Building2 className="size-3" aria-hidden />}
       <span>{label}</span>
-      {model && (
+      {shown && (
         <>
           <span className="opacity-40">·</span>
-          <span className="font-normal">{model}</span>
+          <span className="font-normal">{shown}</span>
         </>
       )}
     </span>

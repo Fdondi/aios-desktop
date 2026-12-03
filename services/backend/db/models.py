@@ -82,7 +82,8 @@ class Conversation(Timestamps, Base):
 
 
 class ProviderMove(Base):
-    """A point where a conversation moved between Local and Company (drawn as a divider)."""
+    """A point where a conversation moved between Local, Company and a linked cloud model (drawn as a
+    divider)."""
 
     __tablename__ = "provider_moves"
 
@@ -92,6 +93,8 @@ class ProviderMove(Base):
     )
     to_provider: Mapped[str] = mapped_column(ENUM)
     at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # The model it moved to (a linked cloud model), so the divider can always name it.
+    model_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
 
 class Message(Base):

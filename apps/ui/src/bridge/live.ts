@@ -91,10 +91,12 @@ const MESSAGES: Record<string, string> = {
     "This AI model is not linked any more. Link it again on Add resources to my AI, or move the conversation back to this computer.",
   resource_unreachable:
     "The linked AI model can't be reached. Check the internet connection, or move the conversation back to this computer.",
-  resource_key_missing:
-    "No key is set up for this AI model on this computer. Ask your administrator, or copy your own API key and press Link again.",
+  resource_key_missing: "That doesn't look like an API key. Copy the whole key and try again.",
   resource_key_invalid: "That doesn't look like an API key. Copy the whole key and try again.",
-  resource_key_rejected: "The provider refused this API key. Copy the current key from your account and try again.",
+  resource_key_rejected: "The provider refused this API key. Copy the current key and press Link again.",
+  resource_no_credit: "The provider account has no credit left. Nothing was sent.",
+  resource_busy: "The provider is busy right now. Try again in a moment. Nothing was sent.",
+  resource_limit_reached: "The monthly limit you set is reached. Nothing was sent.",
   resource_model_not_listed: "This API key doesn't give access to the AI model. Check your account with the provider.",
   resource_key_unreadable: "The key store of this computer can't be used right now.",
   masking_failed: "AIOS could not check this message, so it did not send it. Nothing left this computer.",
@@ -537,6 +539,14 @@ export async function refreshResources(): Promise<void> {
   useExtras.setState({ linkedResources: linked });
 }
 
+/** The providers' list prices (Option 1). ``check``: first try to fetch a newer list (Check again). */
+export async function refreshPrices(check = false): Promise<void> {
+  const current = ticket("prices");
+  const found = check ? await bridge().resources.checkPrices() : await bridge().resources.prices();
+  if (!current()) return;
+  useExtras.setState({ priceList: found });
+}
+
 // The newest events refresh; an older one that is overtaken waits for it (see below).
 let latestEvents: Promise<void> = Promise.resolve();
 
@@ -708,6 +718,7 @@ export async function refreshWorkspace(): Promise<void> {
     refreshKnowledge(),
     refreshSkills(),
     refreshResources(),
+    refreshPrices().catch(() => undefined), // prices only estimate costs; never fail the workspace
   ]);
   await refreshHealthQuietly(); // after the models: the loaded model is matched against them
   // Facts for Settings and Activity: a failed read never fails the workspace.

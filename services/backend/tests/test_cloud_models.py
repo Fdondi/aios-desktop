@@ -287,7 +287,8 @@ def test_tokens_and_cost_are_counted_per_model_at_its_own_price(
     fable, haiku = by_id[FABLE], by_id[HAIKU]
     assert fable["uses"] == 1 and haiku["uses"] == 1 and by_id[OPUS]["uses"] == 0
     assert (fable["price_in"], fable["price_out"]) == (8.0, 40.0)
-    assert (haiku["price_in"], haiku["price_out"]) == (1.0, 2.0)  # no own price: the resource's
+    # No own price: the provider's list price (Option 1), before the resource's operator price.
+    assert (haiku["price_in"], haiku["price_out"]) == (0.1, 0.5)
     assert fable["spent"] == pytest.approx(
         (fable["tokens_in"] * 8.0 + fable["tokens_out"] * 40.0) / 1_000_000
     )

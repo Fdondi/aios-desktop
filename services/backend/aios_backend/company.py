@@ -95,6 +95,31 @@ class CompanyError(EngineError):
         self.code = code
 
 
+# Provider refusals a conversation names (Option 1, part 6); anything else is "unreachable".
+_NO_CREDIT = ("insufficient_quota", "credit balance", "billing", "quota", "payment", "credit")
+
+
+def refusal(resp: Any) -> str:
+    """Why a provider did not answer, from its reply: ``key_rejected`` (401, 403), ``no_credit``
+    (402, or a quota or billing refusal), ``busy`` (429 rate limit, 503, 529 overloaded), else
+    ``unreachable``. Reads only the error type, never logs the body."""
+    status = getattr(resp, "status_code", 0)
+    if status in (401, 403):
+        return "key_rejected"
+    if status == 402:
+        return "no_credit"
+    try:
+        resp.read()
+        text = str(resp.text).lower()[:2000]
+    except Exception:
+        text = ""
+    if status in (400, 429) and any(word in text for word in _NO_CREDIT):
+        return "no_credit"
+    if status in (429, 503, 529) or "overloaded" in text:
+        return "busy"
+    return "unreachable"
+
+
 def valid_key(value: str) -> bool:
     return bool(_KEY.fullmatch(value))
 
@@ -295,10 +320,8 @@ class CompanySource:
                     headers=self._headers(key),
                 ) as resp,
             ):
-                if resp.status_code in (401, 403):
-                    raise self._failed("key_rejected", found)
                 if resp.status_code != 200:
-                    raise self._failed("unreachable", found)
+                    raise self._failed(refusal(resp), found)
                 for event in _events(resp.iter_lines()):
                     if "error" in event:
                         raise self._failed("answer_failed", found)

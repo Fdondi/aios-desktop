@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/lib/api'
-import { useStore } from '@/lib/store'
+import { useStore, useStoreShallow } from '@/lib/store'
 import { useExtras } from '@/lib/extras'
 import { answerAllowOnce, maskPreview, updateAllowOnce } from '@/lib/allowOnce'
 import { pluralise } from '@/lib/format'
 import { isChatResource, resourceForModel, resourceModels } from '@/lib/types'
-import { RESOURCES } from '@/data/resources'
+import { RESOURCES, formatCost } from '@/data/resources'
 import { modelLabel, sizeBlurb } from '@/lib/words'
 import { catalogueEntry } from '@/data/catalogue'
 import { ConfirmDialog, Dialog } from '@/components/ui/overlays'
@@ -117,17 +117,28 @@ function ModelChoiceDialog() {
 function AllowOnceDialog() {
   const prompt = useStore((s) => s.allowOnce)
   const conv = useStore((s) => s.conversations.find((c) => c.id === prompt?.conversation_id))
-  const count = useStore((s) => s.messages.filter((m) => m.conversation_id === prompt?.conversation_id).length)
+  // Shallow: a new array each time would render this dialog again and again.
+  const history = useStoreShallow((s) => s.messages.filter((m) => m.conversation_id === prompt?.conversation_id))
+  const count = history.length
   // The resource this conversation is on (its model): the one its history is sent to.
   const all = useExtras((s) => s.linkedResources)
+  const priceList = useExtras((s) => s.priceList)
   const linked = resourceForModel(all, conv?.model_id) ?? all.find(isChatResource)
   const entry = RESOURCES.find((r) => r.id === linked?.id)
-  // A provider with several models names the one in use: each is charged at its own price.
-  const model = linked && resourceModels(linked).length > 1 ? resourceModels(linked).find((m) => m.id === conv?.model_id) : undefined
+  // The model in use is named: each is charged at its own price.
+  const models = linked ? resourceModels(linked) : []
+  const model = models.find((m) => m.id === conv?.model_id) ?? (models.length === 1 ? models[0] : undefined)
   const name = model?.name ?? linked?.name ?? entry?.name ?? 'the linked AI model'
-  const where = entry ? `, run by ${entry.provider} in ${entry.region.replace(/^Runs in /, '').replace(/\.$/, '')}` : ''
+  const where = entry ? `, run by ${entry.provider} (based in ${entry.based})` : ''
   const sent = prompt?.again ? count : count + 1
   const title = conv?.title ?? 'this conversation'
+  // The price the backend counts against the limit (list price, or the operator's), else the price list.
+  const linkedModel = linked?.models?.find((m) => m.id === model?.id)
+  const listed = priceList?.providers.find((p) => p.id === linked?.id)?.models.find((m) => m.id === model?.id)
+  const priceIn = linkedModel?.price_in ?? listed?.price_in ?? null
+  const priceOut = linkedModel?.price_out ?? listed?.price_out ?? null
+  const cost = priceIn !== null && priceOut !== null ? estimateCost(history, priceIn, priceOut) : null
+  const short = entry?.short ?? 'the provider'
   const target = linked?.name ?? entry?.name ?? 'the cloud AI model'
   const [busy, setBusy] = useState(false)
   const preview = prompt?.preview ?? null
@@ -178,13 +189,38 @@ function AllowOnceDialog() {
         if (!o) answerAllowOnce(false)
       }}
       eyebrow="This will leave your computer"
-      title={`Send ${pluralise(sent, 'message')} from \u201c${title}\u201d to ${name}${where}?`}
+      title={`Send ${pluralise(sent, 'message')} from “${title}” to ${name}${where}?`}
       description="Only this conversation goes, and only this time. Activity keeps a note of it."
       confirmLabel="Allow once"
       cancelLabel="Stay on this computer"
       onConfirm={() => answerAllowOnce(true)}
     >
-      {preview && <MaskSummary preview={preview} target={target} onReview={() => updateAllowOnce({ view: 'review' })} />}
+      {preview && (
+        <div className="mb-3">
+          <MaskSummary preview={preview} target={target} onReview={() => updateAllowOnce({ view: 'review' })} />
+        </div>
+      )}
+      <div className="flex items-baseline justify-between gap-4 rounded-lg border border-line bg-paper px-3 py-2.5 text-sm">
+        <span className="text-ink-soft">Estimated cost</span>
+        <span className="font-mono font-medium tabular text-ink">{cost === null ? 'No list price' : formatCost(cost)}</span>
+      </div>
+      <p className="mt-2 text-xs leading-4.5 text-ink-50">
+        {cost === null ? `AIOS has no list price for this one. ${short === 'the provider' ? 'The provider' : short}’s bill is the real figure.` : `Worked out from ${short}’s list price. ${short === 'the provider' ? 'The provider' : short}’s bill is the real figure.`}
+      </p>
     </ConfirmDialog>
   )
+}
+
+/** Tokens in a message, roughly: about four characters each. */
+const roughTokens = (text: string) => Math.ceil(text.length / 4)
+/** What an answer is assumed to write, until the provider says. */
+const ANSWER_TOKENS = 500
+
+/**
+ * AIOS's estimate before anything is sent: the conversation read again, plus a typical answer, at
+ * the provider's list price per million tokens. The answer's real count comes back with it.
+ */
+function estimateCost(history: { content: string }[], priceIn: number, priceOut: number): number {
+  const read = history.reduce((n, m) => n + roughTokens(m.content), 0) + 200
+  return (read * priceIn + ANSWER_TOKENS * priceOut) / 1_000_000
 }

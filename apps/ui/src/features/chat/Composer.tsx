@@ -14,6 +14,7 @@ import { Callout } from '@/components/ui/feedback'
 import { Kbd } from '@/components/ui/layout'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, Tooltip } from '@/components/ui/overlays'
 import { MoveToCompanyDialog, MoveToResourceDialog } from './ChatDialogs'
+import { ResourceRefusal } from './ResourceRefusal'
 import { MaskFailed, MaskLine, MaskUnderlay, useTypingMask } from './masking/TypingMask'
 import { KnowledgeButton, KnowledgeChips } from './KnowledgePicker'
 import { documentNamedIn, useChosenDocuments, useKnowledgeUse } from './knowledgeUse'
@@ -257,6 +258,7 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
     // The gutter matches the scrolling thread above, so the box and the messages share one centre line.
     <div className="scroll-stable shrink-0 overflow-y-hidden border-t border-line-soft bg-white px-5 pb-4 pt-3">
       <div className="mx-auto max-w-[760px]">
+        <ResourceRefusal conversation={conversation} resourceId={resource?.id} resourceName={resourceName} />
         {maskFailed && isResource && (
           <MaskFailed
             onRetry={() => void send()}

@@ -36,6 +36,42 @@ import {
   SEED_STREAM,
 } from "./seed";
 
+/** Prompt masking in the browser preview: Settings as a new install has them. */
+const MASK_GROUP: Record<string, "always_hidden" | "default" | "off"> = { PASSWORD: "always_hidden", SECRET: "always_hidden", COMPANY: "off", PLACE: "off", HEALTH: "off", AGE: "off" };
+const simMasking = {
+  categories: ["SECRET", "PASSWORD", "CARD", "IBAN", "BANK_ACCOUNT", "ID_NUMBER", "EMAIL", "PHONE", "URL", "IP_ADDRESS", "DATE_OF_BIRTH", "ADDRESS", "TERM", "PERSON", "COMPANY", "PLACE", "HEALTH", "AGE"].map((id) => ({
+    id,
+    on: MASK_GROUP[id] !== "off",
+    locked: MASK_GROUP[id] === "always_hidden",
+    group: MASK_GROUP[id] ?? ("default" as const),
+    by_organisation: false,
+  })),
+  health_check: "off" as const,
+  enabled: true,
+  organisation_hide: [] as string[],
+};
+const simTerms: Array<{ id: string; workspace_id: string; term: string; kind: "hide" | "allow"; created_at: string }> = [];
+
+/** The price list the browser preview shows (the desktop app gets it from the backend). */
+const SIM_PRICES = {
+  checked: "2026-12-02",
+  stale: false,
+  providers: [
+    { id: "claude", provider: "Anthropic", prices_url: "https://www.anthropic.com/pricing", keys_url: "https://platform.claude.com/settings/keys", keys_site: "platform.claude.com", headline: "claude-sonnet-5-5", note: null, models: [
+      { id: "claude-fable-5-2", name: "Claude Fable 5.2", price_in: 8, price_out: 40 },
+      { id: "claude-opus-5-5", name: "Claude Opus 5.5", price_in: 4, price_out: 20 },
+      { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", price_in: 2, price_out: 10 },
+      { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", price_in: 0.1, price_out: 0.5 },
+    ] },
+    { id: "chatgpt", provider: "OpenAI", prices_url: "https://openai.com/api/pricing", keys_url: "https://platform.openai.com/api-keys", keys_site: "platform.openai.com", headline: "gpt-6.2-sol", note: null, models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol", price_in: 2, price_out: 10 }] },
+    { id: "gemini-3-pro", provider: "Google", prices_url: "https://ai.google.dev/gemini-api/docs/pricing", keys_url: "https://aistudio.google.com/app/apikey", keys_site: "aistudio.google.com", headline: "gemini-3.1-pro-preview", note: "More for prompts over 200,000 tokens.", models: [{ id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", price_in: 2, price_out: 12 }] },
+    { id: "mistral", provider: "Mistral AI", prices_url: "https://mistral.ai/pricing", keys_url: "https://console.mistral.ai/api-keys", keys_site: "console.mistral.ai", headline: "mistral-large-latest", note: null, models: [{ id: "mistral-large-latest", name: "Mistral Large 4", price_in: 0.7, price_out: 2.1 }] },
+    { id: "deepseek-v4", provider: "DeepSeek", prices_url: "https://api-docs.deepseek.com/quick_start/pricing", keys_url: "https://platform.deepseek.com/api_keys", keys_site: "platform.deepseek.com", headline: "deepseek-v4-pro", note: "Double at DeepSeek’s busy hours.", models: [{ id: "deepseek-v4-pro", name: "DeepSeek V4", price_in: 0.66, price_out: 1.98 }] },
+    { id: "kimi-k2", provider: "Moonshot AI", prices_url: "https://platform.moonshot.ai/docs/pricing/chat", keys_url: "https://platform.moonshot.ai/console/api-keys", keys_site: "platform.moonshot.ai", headline: "kimi-k3", note: null, models: [{ id: "kimi-k3", name: "Kimi K3", price_in: 3, price_out: 15 }] },
+    { id: "perplexity", provider: "Perplexity AI", prices_url: "https://docs.perplexity.ai/getting-started/pricing", keys_url: "https://www.perplexity.ai/account/api/keys", keys_site: "perplexity.ai", headline: null, note: "Charged per token and per web search.", models: [] },
+  ],
+};
+
 const APP_VERSION = "0.1.0";
 const CATALOGUE_VERSION = "2026-11-12";
 /** A message longer than this is refused as too large for the model, as the backend does. */
@@ -420,22 +456,6 @@ function runDownload(entryId: string): void {
 }
 
 /* ------------------------------------------------------------------ the bridge */
-/** Prompt masking in the browser preview: Settings as a new install has them. */
-const MASK_GROUP: Record<string, "always_hidden" | "default" | "off"> = { PASSWORD: "always_hidden", SECRET: "always_hidden", COMPANY: "off", PLACE: "off", HEALTH: "off", AGE: "off" };
-const simMasking = {
-  categories: ["SECRET", "PASSWORD", "CARD", "IBAN", "BANK_ACCOUNT", "ID_NUMBER", "EMAIL", "PHONE", "URL", "IP_ADDRESS", "DATE_OF_BIRTH", "ADDRESS", "TERM", "PERSON", "COMPANY", "PLACE", "HEALTH", "AGE"].map((id) => ({
-    id,
-    on: MASK_GROUP[id] !== "off",
-    locked: MASK_GROUP[id] === "always_hidden",
-    group: MASK_GROUP[id] ?? ("default" as const),
-    by_organisation: false,
-  })),
-  health_check: "off" as const,
-  enabled: true,
-  organisation_hide: [] as string[],
-};
-const simTerms: Array<{ id: string; workspace_id: string; term: string; kind: "hide" | "allow"; created_at: string }> = [];
-
 export const simBridge: AiosBridge = {
   system: {
     health: async () => ({
@@ -840,6 +860,10 @@ export const simBridge: AiosBridge = {
     list: async () => [],
     link: async () => fail("resource_key_missing"),
     unlink: async () => undefined,
+    setLimit: async () => fail("resource_not_found"),
+    prices: async () => SIM_PRICES,
+    checkPrices: async () => SIM_PRICES,
+    openPage: async () => false,
   },
 
   skills: {

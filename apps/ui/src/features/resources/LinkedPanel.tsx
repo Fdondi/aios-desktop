@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { cn } from '@/lib/cn'
 import { pluralise } from '@/lib/format'
 import type { LinkedResource, ResourceEntry } from '@/lib/types'
-import { formatEuro, resourceById } from '@/data/resources'
+import { formatCost, formatDollars, resourceById } from '@/data/resources'
 import { Button } from '@/components/ui/button'
 import { SectionHeading } from '@/features/skills/shared'
 import { KindTile } from './ResourceParts'
@@ -14,12 +14,12 @@ const EASE: [number, number, number, number] = [0.2, 0.7, 0.2, 1]
  * when it was linked. Linking sends nothing, so a new link starts at nothing
  * spent and says it has not been used.
  */
-export function LinkedPanel({ linked, onUnlink }: { linked: LinkedResource[]; onUnlink: (resource: ResourceEntry) => void }) {
+export function LinkedPanel({ linked, onUnlink, onChangeLimit }: { linked: LinkedResource[]; onUnlink: (resource: ResourceEntry) => void; onChangeLimit: (resource: ResourceEntry) => void }) {
   const unused = linked.every((l) => l.uses === 0)
   return (
     <section aria-labelledby="resources-linked">
       <SectionHeading id="resources-linked" title="Linked to my AI" right={`${linked.length} linked`}>
-        {unused ? 'Nothing has been sent to any of these yet.' : 'Everything sent to these is listed in Activity.'} AIOS asks you each time before it uses one.
+        {unused ? 'Nothing has been sent to any of these yet.' : 'Everything sent to these is listed in Activity.'} AIOS asks you each time before it uses one. Amounts are AIOS&rsquo;s estimate from list prices. The provider&rsquo;s bill is the real figure.
       </SectionHeading>
       <ul className="@container mt-4 overflow-hidden rounded-xl border border-line bg-white shadow-card" aria-label="Linked resources">
         <AnimatePresence initial={false}>
@@ -41,18 +41,21 @@ export function LinkedPanel({ linked, onUnlink }: { linked: LinkedResource[]; on
                     <div className="min-w-0 flex-1">
                       <h3 className="text-base font-semibold text-ink">{resource.name}</h3>
                       <p className="mt-0.5 text-xs leading-4.5 text-ink-50">
-                        {resource.provider} · {resource.region}
+                        {resource.provider} · your API key
                       </p>
                     </div>
                   </div>
                   <SpendMeter item={item} name={resource.name} />
-                  <div>
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="sm" onClick={() => onChangeLimit(resource)}>
+                      Change limit
+                    </Button>
                     <Button variant="ghost" size="sm" onClick={() => onUnlink(resource)} aria-label={`Unlink ${resource.name}`}>
                       Unlink
                     </Button>
                   </div>
                 </div>
-                {(item.models?.length ?? 0) > 1 && <ModelUsage item={item} />}
+                {(item.models?.length ?? 0) > 0 && <ModelUsage item={item} />}
               </motion.li>
             )
           })}
@@ -70,11 +73,11 @@ function SpendMeter({ item, name }: { item: LinkedResource; name: string }) {
     <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-3 text-xs leading-5 text-ink-soft">
         <span>
-          <span className="font-mono text-sm font-medium tabular text-ink">{formatEuro(item.spent)}</span>
+          <span className="font-mono text-sm font-medium tabular text-ink">{formatDollars(item.spent)}</span>
           {limit !== null && (
             <>
               {' '}
-              of <span className="font-mono tabular">{formatEuro(limit)}</span>
+              of <span className="font-mono tabular">{formatDollars(limit)}</span>
             </>
           )}{' '}
           this month
@@ -82,7 +85,7 @@ function SpendMeter({ item, name }: { item: LinkedResource; name: string }) {
         <span className="shrink-0 text-ink-50">{item.uses === 0 ? 'Not used yet' : item.kind === 'video' ? `${pluralise(item.uses, 'video')} made` : `Used ${pluralise(item.uses, 'time')}`}</span>
       </div>
       {limit !== null ? (
-        <div role="meter" aria-label={`Spending on ${name} this month`} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={item.spent} aria-valuetext={`${formatEuro(item.spent)} of ${formatEuro(limit)}`} className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-ink-6 shadow-[inset_0_0_0_1px_rgba(22,33,27,0.05)]">
+        <div role="meter" aria-label={`Spending on ${name} this month`} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={item.spent} aria-valuetext={`${formatDollars(item.spent)} of ${formatDollars(limit)}`} className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-ink-6 shadow-[inset_0_0_0_1px_rgba(22,33,27,0.05)]">
           <span className={cn('block h-full rounded-full transition-[width] duration-500 ease-(--ease-out)', ratio >= 0.8 ? 'bg-brass' : 'bg-green')} style={{ width: `${ratio * 100}%` }} />
         </div>
       ) : (
@@ -104,14 +107,14 @@ function ModelUsage({ item }: { item: LinkedResource }) {
   return (
     <ul className="mx-5 mb-4 divide-y divide-line-soft rounded-lg border border-line-soft bg-paper text-xs leading-5" aria-label={`Models of ${item.name ?? item.id}`}>
       <li className="px-3 py-1.5 text-ink-50">
-        {pluralise(all.length, 'model')} to pick from in a conversation{used.length ? '. Used this month:' : '. None used yet.'}
+        {all.length === 1 ? '1 model' : `${all.length} models`} to pick from in a conversation{used.length ? '. Used this month:' : '. None used yet.'}
       </li>
       {used.map((m) => (
         <li key={m.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-3 py-1.5">
           <span className="font-medium text-ink">{m.name}</span>
           <span className="font-mono text-2xs tabular text-ink-50">
             {m.uses === 0 ? 'Not used yet' : `${tokenWords(m.tokens_in)} read · ${tokenWords(m.tokens_out)} written`}
-            {m.price_in !== null || m.price_out !== null ? ` · ${formatEuro(m.spent)}` : ''}
+            {m.price_in !== null || m.price_out !== null ? ` · ${formatCost(m.spent)}` : ''}
           </span>
         </li>
       ))}
@@ -119,7 +122,7 @@ function ModelUsage({ item }: { item: LinkedResource }) {
   )
 }
 
-/** "12,400 tokens": the provider's own count, as the company is charged for it. */
+/** "12,400 tokens": the provider's own count, as it bills for it. */
 function tokenWords(n: number): string {
   return `${n.toLocaleString('en-GB')} ${n === 1 ? 'token' : 'tokens'}`
 }

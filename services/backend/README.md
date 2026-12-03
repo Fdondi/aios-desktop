@@ -207,8 +207,6 @@ Remove-Item Env:AIOS_ENV                     # back to dev
 | `uv run aios-backend company key` / `check` / `clear` | Stores only the key; checks the server answers; removes the address and the key |
 | `uv run aios-backend resource models --id <resource>` | Lists the model names a key can use there (`*` = one AIOS offers); the key is not stored |
 | `uv run aios-backend resource price --id <resource> --in <n> --out <n>` | What the company charges per million tokens read and written (`--per-second` for a video resource, `--model` for one model, `--clear` to count tokens only); the resource must be linked first |
-| `uv run aios-backend resource key --id <resource>` | Stores the operator's API key for a linked resource (default `deepseek-v4`) after the provider accepts it (`--no-check` skips that); the person then presses Link on the Resources page |
-| `uv run aios-backend resource clear --id <resource>` | Removes the operator's stored key (a link the person made keeps its own key) |
 | `uv run aios-backend rebuild-search` | Rebuilds the full-text search index from the messages |
 | `pnpm check:py` | Lock file, ruff, import rules, mypy, OpenAPI file, contract vectors, Python tests |
 | `pnpm build:backend` | `build/out/backend/backend.exe` and `evidence-writer.exe` (PyInstaller) |

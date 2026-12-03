@@ -165,31 +165,6 @@ def key_name(resource_id: str) -> str:
     return f"resource-{resource_id}-api-key"
 
 
-def provisioned_name(resource_id: str) -> str:
-    """The key store entry for a key an operator stored on this computer
-    (``aios-backend resource key``): Link uses it, so the person never handles a key."""
-    return f"resource-{resource_id}-provisioned-key"
-
-
-def store_provisioned(resource_id: str, value: str) -> None:
-    set_secret(provisioned_name(resource_id), value)
-
-
-def provisioned_key(resource_id: str) -> str | None:
-    try:
-        return get_secret(provisioned_name(resource_id))
-    except Exception as exc:  # the key store cannot be used on this machine
-        log_event(log, "resource_key_unreadable", error_code=type(exc).__name__)
-        return None
-
-
-def remove_provisioned(resource_id: str) -> None:
-    try:
-        delete_secret(provisioned_name(resource_id))
-    except Exception as exc:  # nothing stored, or the key store cannot be used
-        log_event(log, "resource_key_not_removed", error_code=type(exc).__name__)
-
-
 def store_key(resource_id: str, value: str) -> None:
     set_secret(key_name(resource_id), value)
 

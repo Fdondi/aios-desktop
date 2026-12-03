@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from aios_backend import linked
+from aios_backend import linked, prices
 from aios_backend.apps.chat.answers import AnswerSource
 from aios_backend.apps.chat.router import router as chat_router
 from aios_backend.apps.evidence.router import router as evidence_router
@@ -165,6 +165,8 @@ def create_app(
     their origin (backend.exe, ``aios-backend serve``); seams passed explicitly still win.
     """
     database = db or Database(settings)
+    # Provider list prices (Option 1): a newer downloaded copy, if any, is kept in the data folder.
+    prices.use_folder(settings.backups_dir.parent)
     # Prompt masking (linked third-party models): off only through operator.json.
     privacy_rules.ENABLED = settings.prompt_masking
     privacy_rules.ORG_LOCKED = frozenset(

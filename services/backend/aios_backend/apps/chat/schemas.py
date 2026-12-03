@@ -13,6 +13,9 @@ Provider = Literal["local", "company", "resource"]
 class ProviderMoveOut(BaseModel):
     to: Provider
     at: datetime
+    # A move to a linked cloud model: which model, so the divider always names it.
+    model_id: str | None = None
+    model_name: str | None = None
 
 
 class ConversationOut(BaseModel):
@@ -67,6 +70,9 @@ class MessageOut(BaseModel):
     evidence_seq: int | None
     previous_versions: list[str]
     continued_from: str | None
+    # An answer from a linked cloud model: its estimated cost in US dollars, from the provider's
+    # list price and the tokens it reported. None for other answers or without a list price.
+    cost: float | None = None
     # A message sent to a cloud AI model: how many private details were hidden from it, and how
     # many the person chose to send as they are (prompt masking). None when it was not sent there.
     hidden: int | None = None

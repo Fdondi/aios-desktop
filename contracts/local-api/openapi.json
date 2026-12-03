@@ -2363,6 +2363,26 @@
         "title": "Licence",
         "type": "object"
       },
+      "LimitIn": {
+        "description": "A new monthly spending limit in US dollars; null: no limit.",
+        "properties": {
+          "monthly_limit": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Limit"
+          }
+        },
+        "title": "LimitIn",
+        "type": "object"
+      },
       "LinkIn": {
         "properties": {
           "api_key": {
@@ -3459,6 +3479,17 @@
             "title": "Conversation Id",
             "type": "string"
           },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -3722,6 +3753,34 @@
         "title": "ModelFit",
         "type": "object"
       },
+      "ModelPriceOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price_in": {
+            "title": "Price In",
+            "type": "number"
+          },
+          "price_out": {
+            "title": "Price Out",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "price_in",
+          "price_out"
+        ],
+        "title": "ModelPriceOut",
+        "type": "object"
+      },
       "ModelStatus": {
         "description": "The speech model: on this computer, or being downloaded (setup, Settings > Voice).",
         "properties": {
@@ -3893,6 +3952,34 @@
           "created_at"
         ],
         "title": "PackageRecordOut",
+        "type": "object"
+      },
+      "PriceListOut": {
+        "description": "The providers' list prices in US dollars (AIOS adds nothing), with the date they were\nchecked. ``stale``: more than 30 days old and no newer list could be fetched.",
+        "properties": {
+          "checked": {
+            "format": "date",
+            "title": "Checked",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderPricesOut"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checked",
+          "stale",
+          "providers"
+        ],
+        "title": "PriceListOut",
         "type": "object"
       },
       "ProjectCreate": {
@@ -4092,6 +4179,28 @@
             "title": "At",
             "type": "string"
           },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
           "to": {
             "enum": [
               "local",
@@ -4107,6 +4216,72 @@
           "at"
         ],
         "title": "ProviderMoveOut",
+        "type": "object"
+      },
+      "ProviderPricesOut": {
+        "description": "One provider's list prices, as the price list on this computer has them.",
+        "properties": {
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "keys_site": {
+            "title": "Keys Site",
+            "type": "string"
+          },
+          "keys_url": {
+            "title": "Keys Url",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelPriceOut"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "prices_url": {
+            "title": "Prices Url",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "prices_url",
+          "keys_url",
+          "keys_site",
+          "headline",
+          "note",
+          "models"
+        ],
+        "title": "ProviderPricesOut",
         "type": "object"
       },
       "ProvidersStatus": {
@@ -8676,6 +8851,48 @@
         ]
       }
     },
+    "/resources/prices": {
+      "get": {
+        "operationId": "price_list_resources_prices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The providers' list prices in US dollars, dated",
+        "tags": [
+          "resources"
+        ]
+      }
+    },
+    "/resources/prices/check": {
+      "post": {
+        "operationId": "check_prices_resources_prices_check_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Try to fetch a newer price list (Check again)",
+        "tags": [
+          "resources"
+        ]
+      }
+    },
     "/resources/{resource_id}": {
       "delete": {
         "operationId": "unlink_resources__resource_id__delete",
@@ -8706,6 +8923,56 @@
           }
         },
         "summary": "Unlink: remove the key; nothing is sent",
+        "tags": [
+          "resources"
+        ]
+      },
+      "patch": {
+        "operationId": "set_limit_resources__resource_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedResourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change the monthly spending limit",
         "tags": [
           "resources"
         ]

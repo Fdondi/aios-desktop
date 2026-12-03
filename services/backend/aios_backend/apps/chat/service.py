@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from sqlalchemy.orm import Session, sessionmaker
 
 from aios_backend import linked_config as linked
-from aios_backend import privacy, retrieval
+from aios_backend import prices, privacy, retrieval
 from aios_backend.apps.chat import masking as masking_service
 from aios_backend.apps.chat import repository as repo
 from aios_backend.apps.chat.answers import AnswerSource, ModelInfo
@@ -122,6 +122,19 @@ def _now() -> datetime:
 
 def _new_id() -> str:
     return str(uuid.uuid4())
+
+
+# Why a linked cloud model did not answer (Option 1, part 6). When nothing at all came back, the
+# exchange is taken back and the person sees which reason, with nothing sent.
+PROVIDER_REFUSALS = frozenset(
+    {"resource_key_rejected", "resource_no_credit", "resource_busy", "resource_unreachable"}
+)
+
+
+class ProviderRefused(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 # How often an answer being written is saved, so a crash keeps the words so far (G-03).
@@ -296,7 +309,12 @@ def conversation_out(session: Session, conversations: list[Conversation]) -> lis
     by_conv: dict[str, list[ProviderMoveOut]] = {}
     for move in repo.moves(session, [c.id for c in conversations]):
         by_conv.setdefault(move.conversation_id, []).append(
-            ProviderMoveOut(to=move.to_provider, at=move.at)
+            ProviderMoveOut(
+                to=move.to_provider,
+                at=move.at,
+                model_id=move.model_id,
+                model_name=_model_name(move.model_id) if move.model_id else None,
+            )
         )
     return [
         ConversationOut.model_validate(
@@ -307,6 +325,30 @@ def conversation_out(session: Session, conversations: list[Conversation]) -> lis
         )
         for c in conversations
     ]
+
+
+def _model_name(model_id: str) -> str:
+    """A linked cloud model's name, from its resource or the price list; else its id."""
+    rid = linked.resource_for(model_id)
+    if rid is not None:
+        return linked.model_name(rid, model_id)
+    for provider in prices.current().providers.values():
+        for m in provider.models:
+            if m.fits(model_id):
+                return m.name
+    return model_id
+
+
+def _answer_cost(m: Message) -> float | None:
+    """An answer's estimated cost in US dollars: tokens x the provider's list price (Option 1).
+    The provider's bill is the real figure."""
+    if m.role != "assistant" or m.provider != "resource" or not m.model_id:
+        return None
+    for rid in prices.current().providers:
+        price_in, price_out = prices.current().price(rid, m.model_id)
+        if price_in is not None and price_out is not None:
+            return linked.cost(m.prompt_tokens, m.completion_tokens, price_in, price_out)
+    return None
 
 
 def message_out(session: Session, messages: list[Message]) -> list[MessageOut]:
@@ -325,6 +367,7 @@ def message_out(session: Session, messages: list[Message]) -> list[MessageOut]:
                     "evidence_pending": m.evidence_outbox_id is not None and seq is None,
                     "evidence_seq": seq,
                     "previous_versions": json.loads(m.previous_versions or "[]"),
+                    "cost": _answer_cost(m),
                     "hidden": shown[0] if shown else None,
                     "sent_as_is": shown[1] if shown else None,
                 }
@@ -465,7 +508,12 @@ def change_provider(
         model if to == "resource" else None if leaves else repo.default_model_id(session)
     )
     conv.updated_at = _now()
-    repo.add(session, ProviderMove(conversation_id=conv.id, to_provider=to))
+    repo.add(
+        session,
+        ProviderMove(
+            conversation_id=conv.id, to_provider=to, model_id=model if to == "resource" else None
+        ),
+    )
     repo.record_event(
         session,
         "provider_changed",
@@ -514,7 +562,7 @@ def _allow_once(session: Session, conv: Conversation, allowed: bool) -> None:
         models = linked.model_ids(row.id)
         spent = linked.spend(
             repo.model_tokens(session, models, linked.month_start(_now())),
-            repo.model_prices(session, models),
+            prices.model_prices(row.id, models, repo.model_prices(session, models)),
             (row.price_in, row.price_out),
         )
         if spent >= row.monthly_limit:
@@ -579,8 +627,11 @@ def _produce(
         rest()
         status = "stopped" if generation.cancel.is_set() else "complete"
         return "".join(parts), status, _usage(chunks)
-    except Exception:
+    except Exception as exc:
         rest()
+        code = getattr(exc, "code", None)
+        if not parts and code in PROVIDER_REFUSALS:
+            raise ProviderRefused(str(code)) from exc
         return "".join(parts), "partial" if parts else "error", None
     finally:
         close = getattr(chunks, "close", None)
@@ -704,15 +755,20 @@ def _generate(
             assistant.content = text
             session.commit()
 
-        content, status, usage = _produce(
-            answers,
-            info,
-            conv.current_provider,
-            sent,
-            generation,
-            _saver(save, generation),
-            masked,
-        )
+        try:
+            content, status, usage = _produce(
+                answers,
+                info,
+                conv.current_provider,
+                sent,
+                generation,
+                _saver(save, generation),
+                masked,
+            )
+        except ProviderRefused as refused:
+            _take_back(session, conv, assistant, regenerate)
+            log_event(log, "answer_refused", error_code=refused.code)
+            raise AppError(refused.code, 502) from refused
         _finish(session, info, conv, assistant, sent, content, status, regenerate, usage, masked)
         result = message_out(session, [assistant])[0]
         session.commit()  # stored before the summary job reads the conversation
@@ -721,6 +777,29 @@ def _generate(
         return result
     finally:
         generations.end(generation, result)
+
+
+def _take_back(session: Session, conv: Conversation, assistant: Message, regenerate: bool) -> None:
+    """The provider refused before writing anything: undo the exchange so it reads as never sent.
+    A new question and its empty answer are removed (the text goes back into the box); asked
+    again, the previous answer comes back."""
+    if regenerate:
+        versions = json.loads(assistant.previous_versions or "[]")
+        assistant.content = versions.pop() if versions else ""
+        assistant.previous_versions = json.dumps(versions) if versions else None
+        assistant.status = "complete"
+    else:
+        history = list(repo.messages(session, conv.id))
+        at = next((i for i, m in enumerate(history) if m.id == assistant.id), None)
+        doomed = [assistant]
+        if at is not None and at > 0 and history[at - 1].role == "user":
+            doomed.append(history[at - 1])
+        for m in doomed:
+            record = repo.masking_record(session, m.id)
+            if record is not None:
+                session.delete(record)
+            repo.delete(session, m)
+    session.commit()
 
 
 def _usable(history: list[Message]) -> list[Message]:
@@ -1282,6 +1361,15 @@ def _stream(
                 events.put(("error", {"error": "answer_interrupted", **data}))
             else:
                 events.put(("done", data))
+        except ProviderRefused as refused:
+            # Nothing came back: the exchange is taken back and the reason named, as in send.
+            with db.session() as session:
+                conv = repo.get_conversation(session, conversation_id)
+                assistant = session.get(Message, assistant_id)
+                if conv is not None and assistant is not None:
+                    _take_back(session, conv, assistant, regenerate)
+            log_event(log, "answer_refused", error_code=refused.code)
+            events.put(("error", {"error": refused.code}))
         except Exception:
             events.put(("error", {"error": "internal_error"}))
         finally:

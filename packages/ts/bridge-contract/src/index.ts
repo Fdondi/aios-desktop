@@ -316,6 +316,40 @@ export const LinkedResource = z.object({
 });
 export type LinkedResource = z.infer<typeof LinkedResource>;
 
+/** The providers' own list prices in US dollars per million tokens (Option 1): AIOS adds nothing. */
+export const ModelPrice = z.object({
+  id: z.string(),
+  name: z.string(),
+  price_in: z.number(),
+  price_out: z.number(),
+});
+export type ModelPrice = z.infer<typeof ModelPrice>;
+
+export const ProviderPrices = z.object({
+  /** The resource id: claude, chatgpt, ... */
+  id: z.string(),
+  provider: z.string(),
+  /** The provider's own price page ("See Anthropic's prices"). */
+  prices_url: z.string(),
+  /** Where the person makes an API key, and that page's site as the button names it. */
+  keys_url: z.string(),
+  keys_site: z.string(),
+  /** The model shown on the list row; null: no list price. */
+  headline: z.string().nullable(),
+  note: z.string().nullable(),
+  models: z.array(ModelPrice),
+});
+export type ProviderPrices = z.infer<typeof ProviderPrices>;
+
+export const PriceList = z.object({
+  /** The date the prices were checked (YYYY-MM-DD). */
+  checked: z.string(),
+  /** More than 30 days old and no newer list could be fetched. */
+  stale: z.boolean(),
+  providers: z.array(ProviderPrices),
+});
+export type PriceList = z.infer<typeof PriceList>;
+
 export const AllowlistEntry = z.object({
   id: z.string(),
   host: z.string(),
@@ -430,7 +464,15 @@ export const Conversation = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   last_message_preview: z.string().nullable(),
-  moves: z.array(z.object({ to: Provider, at: z.string() })),
+  /** model_id / model_name: a move to a linked cloud model names the model (Option 1). */
+  moves: z.array(
+    z.object({
+      to: Provider,
+      at: z.string(),
+      model_id: z.string().nullable().optional(),
+      model_name: z.string().nullable().optional(),
+    }),
+  ),
 });
 export type Conversation = z.infer<typeof Conversation>;
 
@@ -457,6 +499,9 @@ export const Message = z.object({
   evidence_seq: z.number().int().nullable(),
   previous_versions: z.array(z.string()),
   continued_from: z.string().nullable(),
+  /** An answer from a linked cloud model: its estimated cost in US dollars at the provider's
+   * list price (the provider's bill is the real figure). Null otherwise. */
+  cost: z.number().nullable().optional(),
   /** A message sent to a cloud AI model: private details hidden from it, and those the person
    * chose to send as they are. Null when it was not sent there. */
   hidden: z.number().int().nullable().optional(),
@@ -1046,6 +1091,14 @@ export interface AiosBridge {
     /** Links with the API key on the clipboard (read by Electron main, never by the window). */
     link(id: string, monthlyLimit: number | null): Promise<LinkedResource>;
     unlink(id: string): Promise<void>;
+    /** A new monthly spending limit in US dollars; null: no limit. */
+    setLimit(id: string, monthlyLimit: number | null): Promise<LinkedResource>;
+    /** The providers' list prices on this computer, dated. */
+    prices(): Promise<PriceList>;
+    /** Try to fetch a newer price list (Check again). */
+    checkPrices(): Promise<PriceList>;
+    /** Opens a provider's own page (prices or API keys) in the browser. Only provider sites. */
+    openPage(url: string): Promise<boolean>;
   };
   skills: {
     list(): Promise<Skills>;

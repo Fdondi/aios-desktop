@@ -1,149 +1,123 @@
 import type { ResourceEntry } from '@/lib/types'
 
 /**
- * What "Add resources to my AI" lists. Demonstration data only: no reseller
- * agreements exist yet, so every provider, price and saving here is an
- * example of how the list will read, not an offer.
+ * What "Add resources to my AI" lists (Option 1): AI models in the cloud a person links with
+ * their own account and pays the provider for directly. AIOS adds nothing. The prices are not
+ * here: they come from the dated price list the backend ships (aios_backend/provider_prices.json).
+ * The ids are the backend's (aios_backend/linked_config.py SPECS).
  */
 export const RESOURCES: ResourceEntry[] = [
-  {
-    id: 'deepseek-v4',
-    kind: 'model',
-    name: 'DeepSeek V4',
-    provider: 'DeepSeek',
-    line: 'A strong all-rounder for long documents and careful reasoning.',
-    good_for: ['Long reports', 'Research', 'Code'],
-    region: 'Runs in Frankfurt, Germany',
-    unit: 'per million words read',
-    list_price: 0.56,
-    price: 0.34,
-    price_out: { unit: 'per million words written', list_price: 1.68, price: 1.01 },
-    popular: true,
-  },
-  {
-    id: 'gemini-3-pro',
-    kind: 'model',
-    name: 'Gemini 3.1 Pro',
-    provider: 'Google',
-    line: 'Reads very large amounts at once: whole folders, long recordings.',
-    good_for: ['Very large document sets', 'Video and audio', 'Research'],
-    region: 'Runs in the Netherlands',
-    unit: 'per million words read',
-    list_price: 2.5,
-    price: 1.5,
-    price_out: { unit: 'per million words written', list_price: 15, price: 9 },
-  },
-  {
-    id: 'kimi-k2',
-    kind: 'model',
-    name: 'Kimi K3',
-    provider: 'Moonshot AI',
-    line: 'Fast and inexpensive for everyday drafting at volume.',
-    good_for: ['Bulk drafting', 'Translation', 'Summaries'],
-    region: 'Runs in Frankfurt, Germany',
-    unit: 'per million words read',
-    list_price: 0.6,
-    price: 0.6,
-    price_out: { unit: 'per million words written', list_price: 2.5, price: 2.5 },
-  },
   {
     id: 'claude',
     kind: 'model',
     name: 'Claude',
     provider: 'Anthropic',
-    line: 'Fable, Opus, Sonnet and Haiku: pick the model per conversation, each at its own price.',
+    short: 'Anthropic',
+    line: 'Fable, Opus, Sonnet and Haiku. Pick the model for each conversation, each at its own price.',
     good_for: ['Careful writing', 'Code', 'Long documents'],
-    region: 'Runs in the United States',
-    unit: 'per million words read (Opus)',
-    list_price: 4,
-    price: 4,
-    price_out: { unit: 'per million words written (Opus)', list_price: 20, price: 20 },
-    popular: true,
+    based: 'the United States',
+    key: 'Anthropic API key',
+    console: 'the Claude Console',
   },
   {
     id: 'chatgpt',
     kind: 'model',
     name: 'ChatGPT',
     provider: 'OpenAI',
-    line: 'GPT-6.2 Astra and Sol, and GPT-6.1 Terra: pick the model per conversation.',
+    short: 'OpenAI',
+    line: 'GPT-6.2 Astra and Sol, and GPT-6.1 Terra. Pick the model for each conversation.',
     good_for: ['Everyday questions', 'Code', 'Analysis'],
-    region: 'Runs in the United States',
-    unit: 'per million words read (Sol)',
-    list_price: 2,
-    price: 2,
-    price_out: { unit: 'per million words written (Sol)', list_price: 10, price: 10 },
+    based: 'the United States',
+    key: 'OpenAI API key',
+    console: 'the OpenAI Platform',
+  },
+  {
+    id: 'gemini-3-pro',
+    kind: 'model',
+    name: 'Gemini 3.1 Pro',
+    provider: 'Google',
+    short: 'Google',
+    line: 'Reads very large amounts at once: whole folders, long recordings.',
+    good_for: ['Very large document sets', 'Video and audio', 'Research'],
+    based: 'the United States',
+    key: 'Google Gemini API key',
+    console: 'Google AI Studio',
   },
   {
     id: 'mistral',
     kind: 'model',
     name: 'Mistral',
     provider: 'Mistral AI',
-    line: 'Mistral Large and Medium, made in Europe: pick the model per conversation.',
+    short: 'Mistral',
+    line: 'Mistral Large and Medium, made in Europe. Pick the model for each conversation.',
     good_for: ['European languages', 'Drafting', 'Summaries'],
-    region: 'Runs in the European Union',
-    unit: 'per million words read (Large)',
-    list_price: 1.36,
-    price: 1.36,
-    price_out: { unit: 'per million words written (Large)', list_price: 4.18, price: 4.18 },
+    based: 'France',
+    key: 'Mistral API key',
+    console: 'the Mistral console',
+  },
+  {
+    id: 'deepseek-v4',
+    kind: 'model',
+    name: 'DeepSeek V4',
+    provider: 'DeepSeek',
+    short: 'DeepSeek',
+    line: 'A strong all-rounder for long documents and careful reasoning.',
+    good_for: ['Long reports', 'Research', 'Code'],
+    based: 'China',
+    key: 'DeepSeek API key',
+    console: 'the DeepSeek Platform',
+  },
+  {
+    id: 'kimi-k2',
+    kind: 'model',
+    name: 'Kimi K3',
+    provider: 'Moonshot AI',
+    short: 'Moonshot',
+    line: 'Fast and inexpensive for everyday drafting at volume.',
+    good_for: ['Bulk drafting', 'Translation', 'Summaries'],
+    based: 'China',
+    key: 'Moonshot AI API key',
+    console: 'the Moonshot AI Platform',
   },
   {
     id: 'perplexity',
     kind: 'model',
     name: 'Perplexity',
     provider: 'Perplexity AI',
+    short: 'Perplexity',
     line: 'Sonar answers from the web as it is today, with its sources.',
     good_for: ['Current events', 'Research', 'Fact checks'],
-    region: 'Runs in the United States',
-    unit: 'per million words read',
-    list_price: 0.25,
-    price: 0.25,
-    price_out: { unit: 'per million words written', list_price: 2.5, price: 2.5 },
-  },
-  {
-    id: 'hunyuan-video',
-    kind: 'model',
-    name: 'Hunyuan Video 4',
-    provider: 'Tencent',
-    line: 'Makes and finishes short video from a description or a rough cut.',
-    good_for: ['Video', 'Images'],
-    region: 'Runs in Paris, France',
-    unit: 'per second of video',
-    list_price: 0.12,
-    price: 0.06,
-    popular: true,
-  },
-  {
-    id: 'gpu-4090',
-    kind: 'compute',
-    name: 'One RTX 4090',
-    provider: 'NordGrid Compute',
-    line: 'A large graphics card by the hour, for bigger AI models than this computer can hold.',
-    good_for: ['Bigger AI models', 'Image generation'],
-    region: 'Runs in Stockholm, Sweden',
-    unit: 'per hour',
-    list_price: 0.69,
-    price: 0.49,
-  },
-  {
-    id: 'gpu-h100',
-    kind: 'compute',
-    name: 'One H100',
-    provider: 'NordGrid Compute',
-    line: 'Top-of-the-range computing power, for video and very large jobs.',
-    good_for: ['Video', 'Very large document sets', 'Bigger AI models'],
-    region: 'Runs in Stockholm, Sweden',
-    unit: 'per hour',
-    list_price: 3.2,
-    price: 2.25,
+    based: 'the United States',
+    key: 'Perplexity API key',
+    console: 'Perplexity’s API settings',
   },
 ]
 
-export const resourceById = (id: string) => RESOURCES.find((r) => r.id === id)
+/**
+ * Video made in the cloud, linked the same way (its own key, asked before every video) and used in
+ * Images & video. Not one of the seven AI models of Option 1: it keeps working as before.
+ */
+export const VIDEO_RESOURCES: ResourceEntry[] = [
+  {
+    id: 'hunyuan-video',
+    kind: 'video',
+    name: 'Hunyuan Video',
+    provider: 'fal.ai',
+    short: 'fal.ai',
+    line: 'Tencent’s video model, run by fal.ai. Makes short videos from a description in Images & video.',
+    good_for: ['Video'],
+    based: 'the United States',
+    key: 'fal.ai API key',
+    console: 'the fal.ai dashboard',
+  },
+]
+
+export const resourceById = (id: string) => RESOURCES.find((r) => r.id === id) ?? VIDEO_RESOURCES.find((r) => r.id === id)
 
 /**
  * "What do you want to do?" The guide starts from the job, not the product.
  * `local` means this computer can do it: the honest answer is then that no
- * extra resource is needed.
+ * extra resource is needed. A job no linkable AI model does says so (`suggest` empty).
  */
 export interface GuideTask {
   id: string
@@ -159,17 +133,24 @@ export interface GuideTask {
 export const GUIDE_TASKS: GuideTask[] = [
   { id: 'write', label: 'Write, summarise or answer questions', job: 'writing, summarising and answering questions', local: true, suggest: [], why: 'Your AI model already does this well on this computer. You do not need anything extra, and nothing has to leave this computer.' },
   { id: 'documents', label: 'Work through a very large set of documents', job: 'working through a very large set of documents', local: false, suggest: ['gemini-3-pro', 'deepseek-v4'], why: 'A few hundred pages is fine here. Thousands of pages at once need an AI model that can hold far more in mind than this computer can.' },
-  { id: 'video', label: 'Make or finish a video', job: 'making or finishing a video', local: false, suggest: ['hunyuan-video', 'gpu-h100'], why: 'Video needs far more computing power than a laptop or office PC has.' },
-  { id: 'images', label: 'Create images', job: 'creating images', local: false, suggest: ['gpu-4090', 'hunyuan-video'], why: 'Image generation runs best on a large graphics card. You can rent one by the hour.' },
+  { id: 'video', label: 'Make or finish a video', job: 'making or finishing a video', local: false, suggest: ['hunyuan-video'], why: 'Video needs far more computing power than a laptop or office PC has.' },
+  { id: 'images', label: 'Create images', job: 'creating images', local: false, suggest: [], why: 'None of the AI models you can link here creates images yet.' },
   { id: 'research', label: 'Write a long, careful research report', job: 'writing a long, careful research report', local: false, suggest: ['deepseek-v4', 'gemini-3-pro'], why: 'Your AI model can draft this, but a larger one reasons through long material more reliably.' },
   { id: 'code', label: 'Write or review a lot of code', job: 'writing or reviewing a lot of code', local: false, suggest: ['deepseek-v4', 'kimi-k2'], why: 'Short scripts are fine here. Large codebases go better with a bigger AI model.' },
 ]
 
-export function formatEuro(value: number): string {
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
+/** US dollars as the providers write them: "$2", "$0.70", "$2.10". */
+export function formatUsd(value: number): string {
+  const whole = Number.isInteger(value)
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 }).format(value)
 }
 
-/** Whole-number percentage saved against the provider's usual price, or 0. */
-export function saving(list: number, price: number): number {
-  return list > price ? Math.round((1 - price / list) * 100) : 0
+/** Money spent or a limit: always with cents ("$0.83", "$25.00"). */
+export function formatDollars(value: number): string {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
+}
+
+/** An estimated cost: "less than $0.01" below a cent. */
+export function formatCost(value: number): string {
+  return value < 0.01 ? 'less than $0.01' : formatDollars(value)
 }

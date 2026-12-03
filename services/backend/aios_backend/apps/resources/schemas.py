@@ -1,6 +1,6 @@
 """Request and response bodies of the resources app."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 class LinkIn(BaseModel):
     # Sent by Electron main, never by the window (invariant 3): main reads it from the clipboard.
-    # None: use the key an operator stored on this computer (``aios-backend resource key``).
+    # None: nothing usable was on the clipboard (``resource_key_missing``).
     api_key: str | None = Field(default=None, min_length=16, max_length=512, repr=False)
     monthly_limit: float | None = Field(default=None, ge=0, le=100_000)
 
@@ -49,3 +49,38 @@ class LinkedResourceOut(BaseModel):
     video_seconds: float = 0.0  # this month
     # A chat resource's models (the first is its default), each with its own usage and price.
     models: list[ResourceModelOut] = []
+
+
+class LimitIn(BaseModel):
+    """A new monthly spending limit in US dollars; null: no limit."""
+
+    monthly_limit: float | None = Field(default=None, ge=0, le=100_000)
+
+
+class ModelPriceOut(BaseModel):
+    id: str
+    name: str
+    price_in: float  # US dollars per million tokens read
+    price_out: float  # US dollars per million tokens written
+
+
+class ProviderPricesOut(BaseModel):
+    """One provider's list prices, as the price list on this computer has them."""
+
+    id: str  # the resource id (claude, chatgpt, ...)
+    provider: str  # Anthropic, OpenAI, ...
+    prices_url: str  # the provider's own price page ("See Anthropic's prices")
+    keys_url: str  # where the person makes an API key
+    keys_site: str  # that page's site, as the button names it
+    headline: str | None  # the model shown on the list row
+    note: str | None
+    models: list[ModelPriceOut]
+
+
+class PriceListOut(BaseModel):
+    """The providers' list prices in US dollars (AIOS adds nothing), with the date they were
+    checked. ``stale``: more than 30 days old and no newer list could be fetched."""
+
+    checked: date
+    stale: bool
+    providers: list[ProviderPricesOut]

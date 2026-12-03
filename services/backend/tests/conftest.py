@@ -3,15 +3,27 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from aios_backend import prices
 from aios_backend.apps.chat.answers import ModelInfo
 from aios_backend.config import Profile, Settings, load
 from aios_backend.main import create_app
 from aios_common.handshake import set_token_for_tests
 from db import migrate
 from db.session import Database
+
+
+@pytest.fixture(autouse=True)
+def no_price_feed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches AIOS's price feed: it answers 404 unless a test sets its own transport."""
+    monkeypatch.setattr(prices, "transport", httpx.MockTransport(lambda req: httpx.Response(404)))
+    monkeypatch.setattr(prices, "_last_try", None)
+    monkeypatch.setattr(prices, "_current", None)  # a list one test downloaded stays in that test
+    monkeypatch.setattr(prices, "_downloaded", None)
+
 
 LAUNCH_TOKEN = "test-launch-token"
 LOOPBACK = ("127.0.0.1", 50000)

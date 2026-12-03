@@ -6,6 +6,7 @@ import { formatTime } from '@/lib/format'
 import type { Message, Project } from '@/lib/types'
 import { Badge, ProviderBadge } from '@/components/ui/chips'
 import { useCopy } from '@/components/ui/layout'
+import { formatCost } from '@/data/resources'
 import { Button, IconButton } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger, Tooltip } from '@/components/ui/overlays'
 import { Markdown } from './Markdown'
@@ -157,6 +158,13 @@ export function AssistantMessage({ message, modelName, project, isLast, generati
               </Tooltip>
             </div>
           ))}
+        {finished && message.provider === 'resource' && message.prompt_tokens + message.completion_tokens > 0 && (
+          // An answer from a linked cloud model: the provider's own token counts, and AIOS's estimate of the cost.
+          <span className="ml-auto font-mono text-2xs tabular text-ink-50">
+            {message.prompt_tokens.toLocaleString('en-GB')} tokens read · {message.completion_tokens.toLocaleString('en-GB')} written
+            {message.cost != null && ` · ${formatCost(message.cost)}`}
+          </span>
+        )}
       </div>
     </div>
   )
