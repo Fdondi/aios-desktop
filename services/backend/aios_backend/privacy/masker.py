@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 import aios_backend.privacy.rules as rules_module
 from aios_backend.privacy.detect import CATEGORIES, Span, find, generalised_age
-from aios_backend.privacy.rules import Policy
+from aios_backend.privacy.rules import Policy, switched_off
 
 INSTRUCTION = (
     "The text contains placeholders in square brackets, such as [PERSON_1]. "
@@ -134,16 +134,26 @@ def mask(
     keep placeholders (a chat model; a video prompt gets no instruction). ``table``: placeholders
     the conversation already gave (kept). ``first``: the person's new message; its new values are
     numbered first, so Review (which shows that message alone) numbers them as the send does."""
-    if not rules_module.ENABLED:  # switched off by the operator (operator.json)
-        return Masked(messages=[dict(m) for m in messages])
     rules = rules or Policy()
     entities = rules_module.ENTITIES
+    if not rules_module.ENABLED:
+        # Switched off by the operator (operator.json): passwords, secrets and what the
+        # organisation locked are still hidden; names need no entity model then.
+        rules, entities = switched_off(rules), None
     contents = [str(m.get("content", "")) for m in messages]
     send = {v.strip().casefold() for v in rules.send if v.strip()}
     stored = {k: v for k, v in (table or {}).items() if _category_of(k) in CATEGORIES}
 
     def sendable(category: str, value: str) -> bool:
-        return category not in rules.locked and value.strip().casefold() in send
+        return not rules.fixed(category, value) and value.strip().casefold() in send
+
+    # The entity model reads each text once per request, however often it is searched.
+    read: dict[str, list[tuple[int, int, str]]] = {}
+
+    def entities_of(text: str) -> list[tuple[int, int, str]]:
+        if text not in read:
+            read[text] = list(entities(text)) if entities is not None else []
+        return read[text]
 
     def spans_of(text: str, known: dict[str, str]) -> list[Span]:
         return find(
@@ -151,10 +161,12 @@ def mask(
             hide=rules.hide,
             allow=rules.allow,
             off=rules.off,
-            entities=entities,
+            entities=entities_of if entities is not None else None,
             health=rules.health,
             known=known,
             keep=rules.locked,
+            org_hide=rules.org_hide,
+            light_off=rules.light_off,
         )
 
     # What the conversation already hides is found wherever it appears; so is every value found

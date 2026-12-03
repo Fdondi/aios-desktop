@@ -133,7 +133,17 @@ class MaskingValue(Base):
     with the conversation, and never logged, sent or written to evidence."""
 
     __tablename__ = "masking_values"
-    __table_args__ = (Index("ix_masking_values_conversation", "conversation_id"),)
+    __table_args__ = (
+        Index("ix_masking_values_conversation", "conversation_id"),
+        # One value per placeholder in a conversation: two requests at once cannot both give
+        # [PERSON_2] to different people (the second fails and nothing is sent).
+        Index(
+            "uq_masking_values_conversation_placeholder",
+            "conversation_id",
+            "placeholder",
+            unique=True,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(ID, primary_key=True)
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"))

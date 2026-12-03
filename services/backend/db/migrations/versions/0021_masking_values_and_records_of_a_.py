@@ -1,7 +1,7 @@
 """masking values and records of a conversation
 
-Revision ID: 0022
-Revises: 0021
+Revision ID: 0021
+Revises: 0020
 Create Date: 2026-12-02 21:03:44.925553
 """
 
@@ -12,8 +12,8 @@ from alembic import op
 
 from db.base import UTCDateTime
 
-revision: str = "0022"
-down_revision: str | None = "0021"
+revision: str = "0021"
+down_revision: str | None = "0020"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

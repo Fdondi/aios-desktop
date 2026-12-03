@@ -55,7 +55,12 @@ class Span:
 
 # --------------------------------------------------------------------------- secrets
 _SECRET_PATTERNS = [
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+    # A private key, also without its END line (cut off when pasted): up to the END line, a blank
+    # line or the end of the text.
+    re.compile(
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?"
+        r"(?:-----END [A-Z ]*PRIVATE KEY-----|(?=\n[ \t]*\n)|\Z)"
+    ),
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),  # JWT
     re.compile(r"\bsk-(?:proj-|ant-(?:api\d\d-)?)?[A-Za-z0-9_-]{20,}"),  # OpenAI, Anthropic
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),  # GitHub
@@ -66,6 +71,23 @@ _SECRET_PATTERNS = [
     re.compile(r"\bpplx-[A-Za-z0-9]{20,}\b"),  # Perplexity
 ]
 _RANDOM_WORD = re.compile(r"(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{32,}(?![A-Za-z0-9_\-])")
+# An AWS secret access key: 40 characters of base64, with / or + in it.
+_AWS_SECRET = re.compile(r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])")
+# A web address with a user name and password in it: never sent, whatever the settings.
+_CRED_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@[^\s]+", re.I)
+
+# key = value secrets in settings files and code: api_key = "...", client_secret: ..., TOKEN=...
+_KEY_NAMES = (
+    r"(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|apikey|secret(?:[_-]?(?:access[_-]?)?key)?|"
+    r"client[_-]?secret|(?:access|auth|refresh|id|session)[_-]?token|token|auth|private[_-]?key)"
+)
+_KEY_VALUE = re.compile(
+    rf"(?i)(?<![A-Za-z0-9]){_KEY_NAMES}[\"']?\s*[:=]\s*"
+    r"(?:\"(?P<dq>[^\"\s]{8,})\"|'(?P<sq>[^'\s]{8,})'|(?P<v>[A-Za-z0-9_\-./+=~]{8,})(?![\w\[(.]))"
+)
+_BEARER = re.compile(
+    r"(?i)\b(?P<auth>authorization\s*[:=]\s*)?bearer\s+(?P<v>[A-Za-z0-9\-._~+/]{8,}=*)"
+)
 
 
 def _entropy(word: str) -> float:
@@ -73,15 +95,18 @@ def _entropy(word: str) -> float:
     return -sum(n / len(word) * math.log2(n / len(word)) for n in counts.values())
 
 
+def _mixed(word: str) -> bool:
+    return (
+        any(c.islower() for c in word)
+        and any(c.isupper() for c in word)
+        and any(c.isdigit() for c in word)
+    )
+
+
 def _looks_random(word: str) -> bool:
     """A long string of mixed case and digits with high entropy: an unknown key or token. Code
     names (send_email, UPPER_CASE_NAMES) and hex hashes are not this."""
-    has = (
-        any(c.islower() for c in word),
-        any(c.isupper() for c in word),
-        any(c.isdigit() for c in word),
-    )
-    return all(has) and _entropy(word) > 4.0
+    return _mixed(word) and _entropy(word) > 4.0
 
 
 def _secrets(text: str) -> Iterator[tuple[int, int, str]]:
@@ -91,24 +116,56 @@ def _secrets(text: str) -> Iterator[tuple[int, int, str]]:
     for m in _RANDOM_WORD.finditer(text):
         if _looks_random(m.group()):
             yield m.start(), m.end(), "SECRET"
+    for m in _AWS_SECRET.finditer(text):
+        word = m.group()
+        if ("/" in word or "+" in word) and _mixed(word) and _entropy(word) > 4.0:
+            yield m.start(), m.end(), "SECRET"
+    for m in _CRED_URL.finditer(text):
+        yield m.start(), m.end(), "URL"
+    for m in _KEY_VALUE.finditer(text):
+        group = next(g for g in ("dq", "sq", "v") if m.group(g) is not None)
+        # Unquoted, a value is only a secret with a digit in it: "token = get_token" is code.
+        if group != "v" or any(c.isdigit() for c in m.group(group)):
+            yield m.start(group), m.end(group), "SECRET"
+    for m in _BEARER.finditer(text):
+        if m.group("auth") or any(c.isdigit() for c in m.group("v")):
+            yield m.start("v"), m.end("v"), "SECRET"
 
 
+def always_hidden(category: str, value: str) -> bool:
+    """A find that is never sent, whatever its category's settings: a web address with a
+    password in it."""
+    return category == "URL" and _CRED_URL.fullmatch(value.strip()) is not None
+
+
+# "password: X", "my password is X.", "the password for the server is X", "password is: X",
+# "pass: X", "PIN code: 1234", 'passphrase: "correct horse battery staple"', "la password è X".
 _PASSWORD = re.compile(
-    r"(?i)\b(?:password|passwd|pwd|passcode|passphrase|pin)\b\s*(?:is|=|:)\s*([\"']?)(?P<v>[^\s\"']{3,})\1"
+    r"(?i)\b(?:(?:password|passwd|pwd|passcode|passphrase|pin(?:\s+code)?|codice\s+pin)"
+    r"(?:\s+(?:for|of|to|per|di|del|della)\s+[^\n:=\"']{1,40}?)?\s*(?:is\s*:?|è\s*:?|=|:)"
+    r"|pass\s*[:=])\s*"
+    r"(?:\"(?P<dq>[^\"\n]{3,100})\"|'(?P<sq>[^'\n]{3,100})'|(?P<v>[^\s\"']{3,}))"
 )
+# Punctuation that ends the sentence, not the password ("My password is hunter22.").
+_TRAILING = ".,;:)]}"
 
 
 def _passwords(text: str) -> Iterator[tuple[int, int, str]]:
     for m in _PASSWORD.finditer(text):
-        yield m.start("v"), m.end("v"), "PASSWORD"
+        group = next(g for g in ("dq", "sq", "v") if m.group(g) is not None)
+        start, end = m.start(group), m.end(group)
+        if group == "v":
+            while end - start > 3 and text[end - 1] in _TRAILING:
+                end -= 1
+        yield start, end, "PASSWORD"
 
 
 # --------------------------------------------------------------------- numbers with checks
-_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b")
+_IBAN = re.compile(r"(?i)\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b")
 
 
 def _iban_ok(value: str) -> bool:
-    s = value.replace(" ", "")
+    s = value.replace(" ", "").upper()
     if not 15 <= len(s) <= 34:
         return False
     moved = s[4:] + s[:4]
@@ -155,8 +212,13 @@ _BANK = [
 
 def _checked(text: str) -> Iterator[tuple[int, int, str]]:
     for m in _IBAN.finditer(text):
-        if _iban_ok(m.group()):
-            yield m.start(), m.end(), "IBAN"
+        # The match can run on into the next words ("IT60... with card"): try it shorter, word by
+        # word, until the check passes.
+        value = m.group()
+        cuts = [len(value), *(i for i in range(len(value) - 1, 14, -1) if value[i] == " ")]
+        end = next((c for c in cuts if _iban_ok(value[:c])), None)
+        if end is not None:
+            yield m.start(), m.start() + end, "IBAN"
     for pattern in _BANK:
         for m in pattern.finditer(text):
             yield m.start("v"), m.end("v"), "BANK_ACCOUNT"
@@ -174,10 +236,15 @@ def _checked(text: str) -> Iterator[tuple[int, int, str]]:
 
 # ------------------------------------------------------------------------ contact details
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_CRED_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@[^\s]+", re.I)
 _PHONES = [
+    # International: +39 333 123 4567, +44 7700 900123
     re.compile(r"(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?!\w)"),
-    re.compile(r"(?<![\w+])\(?0\d{2,4}\)?[ .-]\d{3,4}[ .-]?\d{3,4}(?!\w)"),
+    # Italian landline with its area code: 02 1234 5678, 02 12345678, 06-1234567, (011) 123 4567
+    re.compile(r"(?<![\w+.-])\(?0\d{1,4}\)?[ .-]\d{3,4}[ .-]?\d{3,4}(?![\w.-])"),
+    # Italian mobile: 333 1234567, 333 123 4567, 3331234567
+    re.compile(r"(?<![\w+.-])3\d{2}(?:[ .-]?\d{6,7}|[ .-]\d{3}[ .-]\d{3,4})(?![\w.-])"),
+    # US: (555) 123-4567, 555-123-4567, 555.123.4567
+    re.compile(r"(?<![\w+.-])(?:\(\d{3}\)\s?|\d{3}[.-])\d{3}[.-]\d{4}(?![\w.-])"),
 ]
 _IPV4 = re.compile(
     r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"
@@ -189,8 +256,6 @@ _DOB = re.compile(
 
 
 def _contacts(text: str) -> Iterator[tuple[int, int, str]]:
-    for m in _CRED_URL.finditer(text):
-        yield m.start(), m.end(), "URL"
     for m in _EMAIL.finditer(text):
         yield m.start(), m.end(), "EMAIL"
     for pattern in _PHONES:
@@ -297,6 +362,8 @@ def find(
     health: Iterable[str] = (),
     known: dict[str, str] | None = None,
     keep: Iterable[str] = (),
+    org_hide: Iterable[str] = (),
+    light_off: Iterable[str] = (),
 ) -> list[Span]:
     """Non-overlapping spans in text order. Overlaps resolve by tier, then length, then finder.
 
@@ -306,36 +373,65 @@ def find(
     ``health``: health details the local model found in this request (layer D).
     ``known``: values already found (value -> category); every copy of each is found too, so a
     value seen once is hidden wherever it appears. ``keep``: categories the never-hide list cannot
-    drop (passwords and secrets, and what the organisation locked).
+    drop (passwords and secrets, and what the organisation locked). ``org_hide``: the
+    organisation's always-hide words (TERM), which neither ``off`` nor ``allow`` can drop.
+    ``light_off``: categories off for new values only (Perplexity's lighter rule): a ``known``
+    value of these categories is still found.
     """
-    finders = list(FINDERS)
-    if (hidden := _word_list(hide)) is not None:
-        finders.append(lambda t: ((m.start(), m.end(), "TERM") for m in hidden.finditer(t)))
+    finders: list[tuple[Callable[[str], Iterable[tuple[int, int, str]]], bool]] = [
+        (f, False) for f in FINDERS
+    ]
+    if (hidden := _word_list((*org_hide, *hide))) is not None:
+        finders.append(
+            (lambda t: ((m.start(), m.end(), "TERM") for m in hidden.finditer(t)), False)
+        )
     if (healthy := _word_list(health)) is not None:
-        finders.append(lambda t: ((m.start(), m.end(), "HEALTH") for m in healthy.finditer(t)))
+        finders.append(
+            (lambda t: ((m.start(), m.end(), "HEALTH") for m in healthy.finditer(t)), False)
+        )
     if entities is not None:
-        finders.append(lambda t: ((s, e, c) for s, e, c in entities(t) if c in ENTITY_CATEGORIES))
+        finders.append(
+            (lambda t: ((s, e, c) for s, e, c in entities(t) if c in ENTITY_CATEGORIES), False)
+        )
     by_category: dict[str, list[str]] = {}
     for value, category in (known or {}).items():
         if category in TIER:
             by_category.setdefault(category, []).append(value)
     for category, values in by_category.items():
         if (pattern := _word_list(values)) is not None:
-            finders.append(_known_finder(pattern, category))
+            finders.append((_known_finder(pattern, category), True))
     skip = set(off)
+    fresh_skip = set(light_off)
     kept_categories = set(keep)
     allowed = {a.strip().casefold() for a in allow if a.strip()}
-    found = [
-        Span(start, end, category, order)
-        for order, finder in enumerate(finders)
-        for start, end, category in finder(text)
-        if end > start
-        and category not in skip
-        and (category in kept_categories or text[start:end].strip().casefold() not in allowed)
-    ]
-    found.sort(key=lambda s: (TIER[s.category], -(s.end - s.start), s.order, s.start))
+    org = {w.strip().casefold() for w in org_hide if w.strip()}
+
+    def fixed(category: str, value: str) -> bool:
+        return (
+            category in kept_categories
+            or (category == "TERM" and value.strip().casefold() in org)
+            or always_hidden(category, value)
+        )
+
+    found: list[tuple[int, Span]] = []
+    for order, (finder, from_known) in enumerate(finders):
+        for start, end, category in finder(text):
+            if end <= start:
+                continue
+            value = text[start:end]
+            pinned = fixed(category, value)
+            if not pinned and (
+                category in skip
+                or (category in fresh_skip and not from_known)
+                or value.strip().casefold() in allowed
+            ):
+                continue
+            # A web address with a password in it outranks everything it overlaps.
+            tier = 0 if always_hidden(category, value) else TIER[category]
+            found.append((tier, Span(start, end, category, order)))
+    found.sort(key=lambda f: (f[0], -(f[1].end - f[1].start), f[1].order, f[1].start))
     kept: list[Span] = []
-    for span in found:
+    for _tier, span in found:
         if all(span.end <= k.start or span.start >= k.end for k in kept):
             kept.append(span)
     return sorted(kept, key=lambda s: s.start)

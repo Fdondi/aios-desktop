@@ -160,6 +160,8 @@ HEALTH_CHECK_PROMPT = (
 )
 HEALTH_CHECK_CHARS = 12_000  # the newest part of the conversation the local model reads
 HEALTH_PHRASE_CHARS = 80
+# The longest the person waits for the health check; past it the other layers still mask.
+HEALTH_CHECK_SECONDS = 20.0
 
 HealthReader = Callable[[list[dict[str, str]]], tuple[str, ...]]
 
@@ -210,7 +212,12 @@ def _health_details(
             {"role": "system", "content": HEALTH_CHECK_PROMPT},
             {"role": "user", "content": text[-HEALTH_CHECK_CHARS:]},
         ]
-        reply = _capped(answers.answer("local", info.model_id, request))
+        reply = _capped(
+            _within(answers.answer("local", info.model_id, request), HEALTH_CHECK_SECONDS)
+        )
+    except TimeoutError:
+        log_event(log, "health_check_timeout")
+        return ()
     except Exception:
         log_event(log, "health_check_unavailable")
         return ()
@@ -219,6 +226,21 @@ def _health_details(
     kept = tuple(p for p in found if p.casefold() in folded)
     log_event(log, "health_check_done", found=len(kept))
     return kept
+
+
+def _within(chunks: Iterator[str], seconds: float) -> Iterator[str]:
+    """The chunks, until ``seconds`` have passed: then the request is closed (the engine stops)
+    and ``TimeoutError`` is raised."""
+    deadline = time.monotonic() + seconds
+    try:
+        for chunk in chunks:
+            yield chunk
+            if time.monotonic() > deadline:
+                raise TimeoutError
+    finally:
+        close = getattr(chunks, "close", None)
+        if close is not None:
+            close()
 
 
 def _phrases(reply: str) -> list[str]:
