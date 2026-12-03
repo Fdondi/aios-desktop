@@ -15,13 +15,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from aios_backend.privacy import entities
-from aios_backend.privacy.detect import CATEGORIES, EntityFinder
+from aios_backend.privacy.detect import CATEGORIES, EntityFinder, always_hidden
 
 # Always masked, whatever Settings say, and never sent.
 LOCKED = frozenset({"PASSWORD", "SECRET"})
 # Not masked until the person switches them on (Settings with nothing saved yet).
 DEFAULT_OFF = frozenset({"COMPANY", "PLACE", "HEALTH", "AGE"})
-# A provider whose web search needs names (Perplexity): names, companies and places go as they are.
+# A provider whose web search needs names (Perplexity): new names, companies and places go as they
+# are. A value the conversation already hides keeps its placeholder there too, so moving a
+# conversation to Perplexity never sends what an earlier model was not sent.
 LIGHT_RULE_OFF = frozenset({"PERSON", "COMPANY", "PLACE"})
 # Categories a person can switch: every placeholder category, plus AGE (generalised).
 SWITCHABLE = (*CATEGORIES, "AGE")
@@ -43,6 +45,23 @@ class Policy:
     send: tuple[str, ...] = ()
     # Categories that are never switched off, never dropped by the never-hide list and never sent.
     locked: frozenset[str] = LOCKED
+    # The organisation's always-hide words (operator.json): like ``locked``, never dropped by the
+    # never-hide list, a switched-off category or the person's choice to send.
+    org_hide: tuple[str, ...] = ()
+    # Categories off for new values only (Perplexity's lighter rule, ``LIGHT_RULE_OFF``).
+    light_off: frozenset[str] = frozenset()
+
+    def fixed(self, category: str, value: str) -> bool:
+        """True when this find is always hidden: a locked category, one of the organisation's
+        words, or a web address with a password in it."""
+        return (
+            category in self.locked
+            or (
+                category == "TERM"
+                and value.strip().casefold() in {w.strip().casefold() for w in self.org_hide}
+            )
+            or always_hidden(category, value)
+        )
 
 
 def policy(
@@ -51,17 +70,31 @@ def policy(
     allow: Iterable[str] = (),
     health: Iterable[str] = (),
     send: Iterable[str] = (),
+    *,
+    light_off: Iterable[str] = (),
 ) -> Policy:
     """A policy from stored settings; unknown or locked categories in ``off`` are ignored. The
     organisation's locked categories and always-hide words (operator.json) are added here."""
     locked = LOCKED | ORG_LOCKED
     return Policy(
         off=frozenset(c for c in off if c in SWITCHABLE and c not in locked),
-        hide=(*ORG_HIDE, *hide),
+        hide=tuple(hide),
         allow=tuple(allow),
         health=tuple(health),
         send=tuple(send),
         locked=locked,
+        org_hide=tuple(ORG_HIDE),
+        light_off=frozenset(c for c in light_off if c in SWITCHABLE and c not in locked),
+    )
+
+
+def switched_off(rules: Policy) -> Policy:
+    """The policy when an operator switched prompt masking off (``ENABLED``): only what is always
+    hidden stays hidden (passwords, secrets, what the organisation locked and its words)."""
+    return Policy(
+        off=frozenset(c for c in SWITCHABLE if c not in rules.locked),
+        locked=rules.locked,
+        org_hide=rules.org_hide,
     )
 
 
@@ -70,7 +103,8 @@ def health_check_applies(mode: str, classification: str | None) -> bool:
 
 
 # The whole feature: off only when an operator wrote ``"prompt_masking": false`` in
-# operator.json (set at backend start-up from ``Settings.prompt_masking``).
+# operator.json (set at backend start-up from ``Settings.prompt_masking``). Even then passwords,
+# secrets and what the organisation locked are hidden (``switched_off``).
 ENABLED = True
 # What the organisation fixed in operator.json (set at start-up): categories nobody can switch
 # off or send, and words always hidden.

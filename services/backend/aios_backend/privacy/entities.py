@@ -12,6 +12,7 @@ model sometimes reads as names.
 
 import re
 import threading
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -75,6 +76,10 @@ _COMMON = frozenset(
         "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica",
         "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto",
         "settembre", "ottobre", "novembre", "dicembre",
+        # the names of private details, which the model can read as a company ("IBAN IT60...")
+        "iban", "swift", "bic", "pin", "ssn", "cnic", "cvv", "cvc", "otp", "url", "ip", "api",
+        "id", "dob", "email", "e-mail", "phone", "password", "pwd", "passcode", "token", "nif",
+        "vat", "iva", "p.iva", "cf", "codice fiscale", "partita iva", "tel", "cell", "fax",
     )
 )  # fmt: skip
 
@@ -99,6 +104,8 @@ def _keep(text: str, category: str) -> bool:
     words = text.split()
     if len(words) == 1 and words[0].strip(".,;:!?'\"").casefold() in _NOT_NAMES:
         return False
+    if text.strip().casefold() in _NOT_NAMES:
+        return False
     return not (category == "PLACE" and text.strip().casefold() in COUNTRIES)
 
 
@@ -117,15 +124,54 @@ def _load() -> Any:
         return _model
 
 
+# The model reads at most this many characters at a time (spaCy refuses a text longer than its
+# ``max_length``, one million by default); a longer text is read in pieces cut at a line or a space.
+CHUNK = 100_000
+# The finds for the texts read last: a conversation's history goes out again with every message.
+CACHE = 256
+_cache: "OrderedDict[str, tuple[tuple[int, int, str], ...]]" = OrderedDict()
+
+
+def _pieces(text: str, size: int) -> Iterator[tuple[int, str]]:
+    start = 0
+    while start < len(text):
+        end = min(start + size, len(text))
+        if end < len(text):
+            cut = max(text.rfind("\n", start, end), text.rfind(" ", start, end))
+            if cut > start:
+                end = cut + 1
+        yield start, text[start:end]
+        start = end
+
+
+def _read(text: str) -> tuple[tuple[int, int, str], ...]:
+    model = _load()
+    size = max(1, min(CHUNK, model.max_length))
+    found: list[tuple[int, int, str]] = []
+    for offset, piece in _pieces(text, size):
+        for ent in model(piece).ents:
+            category = LABELS.get(ent.label_)
+            if category is not None and _keep(ent.text, category):
+                found.append((offset + ent.start_char, offset + ent.end_char, category))
+    return tuple(found)
+
+
 def find(text: str) -> Iterator[tuple[int, int, str]]:
     """(start, end, PERSON | COMPANY | PLACE) for the names, companies and places in ``text``.
     Raises if the model cannot be loaded: masking then fails closed and nothing is sent."""
     if not text.strip():
         return
-    for ent in _load()(text).ents:
-        category = LABELS.get(ent.label_)
-        if category is not None and _keep(ent.text, category):
-            yield ent.start_char, ent.end_char, category
+    with _lock:
+        found = _cache.get(text)
+        if found is not None:
+            _cache.move_to_end(text)
+    if found is None:
+        found = _read(text)
+        with _lock:
+            _cache[text] = found
+            while len(_cache) > CACHE:
+                _cache.popitem(last=False)
+    yield from found
 
 
 def warm() -> None:

@@ -7,7 +7,8 @@ server get the conversation as it is. Everything here happens on this computer:
 * ``rules``: what is hidden in this conversation: Settings, the workspace's two lists, what the
   organisation fixed, the person's choices in this conversation ("Always send in this
   conversation", "Hide this") and what they send this time only. Perplexity gets a lighter rule:
-  names, companies and places go as they are, because hidden names break its web search.
+  new names, companies and places go as they are, because hidden names break its web search; one
+  the conversation already hides keeps its placeholder.
 * ``table`` and ``remember``: a value keeps its placeholder for the whole conversation
   ([PERSON_1] stays Sara Bianchi), so Review shows exactly what is sent.
 * ``record``: what each message looked like when it left ("What Claude received"): its text
@@ -92,10 +93,12 @@ def rules(
     values = repo.masking_values(session, conv.id)
     send = [v.value for v in values if v.choice == "send"]
     hidden = [v.value for v in values if v.choice == "hide"]
-    offs = set(off)
-    if resource_of(conv, resource_id, model_id) == "perplexity":
-        offs |= privacy_rules.LIGHT_RULE_OFF
-    return privacy.policy(offs, (*hide, *hidden), allow, (), (*send, *send_once))
+    light = (
+        privacy_rules.LIGHT_RULE_OFF
+        if resource_of(conv, resource_id, model_id) == "perplexity"
+        else frozenset()
+    )
+    return privacy.policy(off, (*hide, *hidden), allow, (), (*send, *send_once), light_off=light)
 
 
 def table(session: Session, conversation_id: str) -> dict[str, str]:
@@ -242,8 +245,9 @@ def set_choice(session: Session, conv: Conversation, value: str, choice: str | N
     if not clean:
         raise AppError("masking_value_empty", 400)
     rows = [r for r in repo.masking_values(session, conv.id) if _same(r.value, clean)]
-    if choice == "send" and any(
-        r.category in privacy_rules.LOCKED | privacy_rules.ORG_LOCKED for r in rows
+    fixed = privacy.policy().fixed
+    if choice == "send" and (
+        fixed("TERM", clean) or fixed("URL", clean) or any(fixed(r.category, r.value) for r in rows)
     ):
         raise AppError("masking_value_locked", 400)
     if rows:
@@ -342,7 +346,7 @@ def preview(session: Session, conv: Conversation, body: MaskPreviewIn) -> MaskPr
                 category=f.category,
                 key=f.key,
                 action=f.action,
-                locked=f.category in policy.locked,
+                locked=policy.fixed(f.category, f.value),
                 always_send=choice == "send",
                 hidden_by_you=choice == "hide",
             )
