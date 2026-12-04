@@ -4,6 +4,8 @@ import { ArrowRight, ArrowUp, ChevronRight, DatabaseBackup, FilePlus2, Lock } fr
 import { api } from '@/lib/api'
 import { useStore } from '@/lib/store'
 import { knowledgeTotals, useExtras } from '@/lib/extras'
+import { useNetwork, useNetworkSkill } from '@/lib/networkSecurity'
+import { networkSummary } from '@/features/network-security/words'
 import { cn } from '@/lib/cn'
 import { relativeTime } from '@/lib/format'
 import { FILES_HINT, PROMISE, backupStatus, modelLabelById, speedWords } from '@/lib/words'
@@ -53,6 +55,11 @@ export function HomeView() {
   const engine = useEngineStatus()
   const backup = backupStatus(settings)
   const hasModel = installed.length > 0
+  const network = useNetworkSkill()
+  const networkSnapshot = useNetwork((s) => s.snapshot)
+  const networkFindings = useNetwork((s) => s.findings)
+  const networkChecking = useNetwork((s) => !!s.check)
+  const networkDeleted = useNetwork((s) => s.deleted)
 
   const recent = useMemo(() => [...conversations].filter((c) => !c.archived).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 5), [conversations])
 
@@ -88,6 +95,8 @@ export function HomeView() {
       : { id: 'model', name: 'AI model', icon: ART.model, line: 'None installed yet. Chat needs one.', to: '/models', tone: 'brass', state: 'Needs you' },
     { id: 'skills', name: 'Skills', icon: ART.skills, line: skillsOn ? `${skillsOn} added, on top of what comes with AIOS.` : 'Your AI has what comes with AIOS. Add more when you need them.', to: '/skills', tone: 'green', state: skillsOn ? `${skillsOn} added` : 'Built in' },
     { id: 'resources', name: 'Resources', icon: ART.resources, line: linked.length ? `${linked.length} linked. AIOS asks before anything is sent.` : 'None linked. Everything runs on this computer.', to: '/resources', tone: linked.length ? 'green' : 'neutral', state: linked.length ? `${linked.length} linked` : 'This computer' },
+    // One more line while the Network security skill is added, after Resources as in the menu.
+    ...(network.added ? [{ id: 'network', name: 'Network security', icon: ART.network, to: '/network-security', ...networkSummary({ on: network.on, snapshot: networkSnapshot, findings: networkFindings, checking: networkChecking, deleted: networkDeleted }) }] : []),
     { id: 'protection', name: 'Backup', icon: backup.tone === 'none' ? ART.backupMissing : ART.backup, line: `Everything is encrypted on this computer. ${backup.label}.`, to: '/settings/backup', tone: backup.tone === 'ok' ? 'green' : 'brass', state: backup.tone === 'ok' ? 'Protected' : 'Needs you' },
     writerPaused
       ? { id: 'activity', name: 'Activity', icon: ART.activity, line: 'Recording is paused. It will catch up by itself.', to: '/activity', tone: 'brass', state: 'Paused' }
