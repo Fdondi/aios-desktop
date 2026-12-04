@@ -205,7 +205,7 @@ def test_places_and_scopes() -> None:
     assert place_of("::ffff:10.0.0.2") == "local_network"
     assert place_of("127.0.0.1") is None and place_of("::1") is None  # left out (NS9)
     assert scope_of("127.0.0.1") == "this_computer" and scope_of("::1") == "this_computer"
-    assert scope_of("0.0.0.0") == "network" and scope_of("::") == "network"
+    assert scope_of("0.0.0.0") == "network" and scope_of("::") == "network"  # noqa: S104
     assert scope_of("192.168.1.20") == "network"
 
 
