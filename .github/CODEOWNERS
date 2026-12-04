@@ -28,6 +28,8 @@
 /services/backend/aios_backend/gateway/                  @tryaios-dev/security-reviewers
 /services/backend/aios_backend/company.py               @tryaios-dev/security-reviewers
 /services/backend/aios_backend/company_config.py        @tryaios-dev/security-reviewers
+/services/backend/aios_backend/lab.py                   @tryaios-dev/security-reviewers
+/tools/lab/                                              @tryaios-dev/security-reviewers
 /services/backend/aios_backend/linked.py                @tryaios-dev/security-reviewers
 /services/backend/aios_backend/linked_config.py         @tryaios-dev/security-reviewers
 /services/backend/aios_backend/apps/resources/          @tryaios-dev/security-reviewers

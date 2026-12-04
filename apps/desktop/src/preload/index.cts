@@ -35,6 +35,8 @@ const bridge: AiosBridge = {
     update: (patch) => invoke("settings.update", patch),
     network: () => invoke("settings.network"),
     checkForUpdates: () => invoke("settings.checkForUpdates"),
+    installUpdate: () => invoke("settings.installUpdate"),
+    updateOutcome: () => invoke("settings.updateOutcome"),
     checkCatalogue: () => invoke("settings.checkCatalogue"),
     masking: () => invoke("settings.masking"),
     updateMasking: (categories) => invoke("settings.updateMasking", categories),
@@ -70,6 +72,7 @@ const bridge: AiosBridge = {
       invoke("conversations.send", id, text, knowledgeIds, allowed, sendOnce),
     regenerate: (id, allowed, knowledgeIds, sendOnce) =>
       invoke("conversations.regenerate", id, allowed, knowledgeIds, sendOnce),
+    continueLocally: (id, input) => invoke("conversations.continueLocally", id, input),
     maskingPreview: (id, input) => invoke("conversations.maskingPreview", id, input),
     maskingChoice: (id, value, choice) => invoke("conversations.maskingChoice", id, value, choice),
     maskingRecord: (id, messageId) => invoke("conversations.maskingRecord", id, messageId),

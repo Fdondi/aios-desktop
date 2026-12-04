@@ -117,6 +117,8 @@ export interface AppState {
   recoveryKey: string | null
   /** Shown once after an update installs or fails (M-18). */
   updateNotice: UpdateNotice | null
+  /** The person pressed "Install when I close AIOS" in this session. */
+  updateScheduled: boolean
   toasts: Toast[]
   /** Facts the backend reports; null until it has answered. */
   live: LiveFacts | null
@@ -226,6 +228,7 @@ export const useStore = create<Store>()((set, get) => {
     fallbackNotice: null,
     recoveryKey: null,
     updateNotice: null,
+    updateScheduled: false,
     toasts: [],
     live: null,
     ui: {

@@ -52,8 +52,14 @@ function ContinueLocallyDialog() {
       }
       confirmLabel="Continue on this computer"
       cancelLabel="Stay on the company server"
-      onConfirm={() => answer(true)}
-      disabled={!defaultModel}
+      onConfirm={() => {
+        if (!prompt) return
+        void api.conversations.continueLocally(
+          prompt.conversation_id,
+          prompt.partial_message_id ? { partialMessageId: prompt.partial_message_id } : { text: prompt.pending_text ?? '' },
+        )
+      }}
+      disabled={!defaultModel || (!prompt?.partial_message_id && !prompt?.pending_text)}
     >
       {!defaultModel && <Callout tone="caution">No AI model is installed on this computer, so this conversation cannot continue here yet. Choose one in AI models.</Callout>}
     </ConfirmDialog>

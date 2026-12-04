@@ -14,7 +14,6 @@ import {
   change,
   loadMessages,
   messageFor,
-  notInThisBuild,
   refreshConversation,
   refreshConversations,
   refreshDownloads,
@@ -28,6 +27,7 @@ import {
   refreshResources,
   refreshSettings,
   refreshStatus,
+  refreshSystem,
   refreshWorkspace,
   reportFailure,
   toConversation,
@@ -72,7 +72,7 @@ export type LinkRefusal = 'resource_key_missing' | 'resource_key_invalid' | 'res
 const LINK_REFUSALS: ReadonlySet<string> = new Set(['resource_key_missing', 'resource_key_invalid', 'resource_key_rejected'])
 export type LinkResult = { ok: true } | { ok: false; reason: LinkRefusal | null }
 export type RestoreResult = { ok: true; epoch: number | null } | { ok: false; error: string }
-export type ImportOutcome = { ok: true; result: ImportResult } | { ok: false; error: string }
+export type ImportOutcome = { ok: true; result: ImportResult } | { ok: false; error: string; code?: string }
 
 /** The settings a person can change; the rest are results of checks. */
 export type SettingsChange = Partial<Pick<Settings, 'update_check' | 'catalogue_check' | 'safe_mode_cpu' | 'default_model_id' | 'voice_languages'>>
@@ -92,6 +92,17 @@ function packageFileName(projectId: string): string {
       .replace(/\s+/g, '-')
       .toLowerCase() || 'project'
   return `${safe}.aiosproj`
+}
+
+/**
+ * The company server dropped part-way through an answer: the words so far are saved (status
+ * "partial"). Say so, and ask whether to carry on here (design: "Connection lost mid-answer").
+ */
+function offerContinueIfDropped(id: string, assistant: { id: string; status: string; provider: string } | undefined): void {
+  if (!assistant || assistant.status !== 'partial' || assistant.provider !== 'company') return
+  s().toast({ kind: 'caution', title: 'The connection to the company server dropped', description: 'The answer is saved as far as it got. You can continue on this computer.' })
+  useStore.setState({ continueLocally: { conversation_id: id, partial_message_id: assistant.id } })
+  void refreshSystem().catch(() => undefined)
 }
 
 const afterConversation = (id: string) => () => Promise.all([refreshConversation(id), refreshEvents()])
@@ -168,7 +179,7 @@ async function addKnowledge(names: string[], call: () => Promise<Parameters<type
     const fresh = docs.filter((d) => !before.has(d.id))
     if (!fresh.length) {
       useExtras.setState((x) => ({ knowledge: without(x.knowledge) }))
-      s().toast({ kind: 'info', title: 'Already in your secure knowledge', description: 'AIOS keeps one copy of each file.' })
+      s().toast({ kind: 'info', title: 'Already in your secure knowledge', description: 'Those documents were added before. Nothing was copied twice.' })
       return
     }
     const ids = new Set(fresh.map((d) => d.id))
@@ -276,7 +287,7 @@ export const api = {
         await refreshWorkspace()
         return { ok: true, result }
       } catch (err) {
-        return { ok: false, error: messageFor(err) }
+        return { ok: false, error: messageFor(err), code: errorCode(err) }
       }
     },
     /** GET /projects/{id}/evidence */
@@ -364,12 +375,13 @@ export const api = {
       // The words appear as they are written; the stored messages replace them when it ends.
       const endLive = watchAnswer(id, text)
       try {
-        await bridge().conversations.send(id, text, knowledgeIds, allowed, answer.sendOnce)
+        const exchange = await bridge().conversations.send(id, text, knowledgeIds, allowed, answer.sendOnce)
         endLive()
         clearRefusal(id)
         // refreshHealth: a graphics-card-to-processor fallback during this answer shows its notice now (D-06).
         await Promise.all([loadMessages(id), afterConversation(id)(), refreshHealthQuietly()])
         settleEvidence(id)
+        offerContinueIfDropped(id, exchange?.assistant)
         return { ok: true }
       } catch (err) {
         endLive()
@@ -384,7 +396,12 @@ export const api = {
           useStore.setState({ modelChoice: { conversation_id: id, deleted_model_name: removed, pending_text: text } })
           return { ok: false, reason: 'model_missing', detail: messageFor(err) }
         }
-        if (code === 'company_unreachable') return { ok: false, reason: 'company_unreachable', detail: messageFor(err) }
+        if (code === 'company_unreachable') {
+          // Nothing was sent. The person chooses: carry on here, or stay and try later (M-09).
+          useStore.setState({ continueLocally: { conversation_id: id, pending_text: text } })
+          void refreshSystem().catch(() => undefined)
+          return { ok: false, reason: 'company_unreachable', detail: messageFor(err) }
+        }
         if (code === 'masking_failed') return { ok: false, reason: 'masking_failed', detail: messageFor(err) }
         if (code && RESOURCE_REFUSALS.has(code)) {
           useStore.setState({ resourceRefusal: { conversation_id: id, code } })
@@ -415,12 +432,13 @@ export const api = {
       if (toResource && !allowed) return
       const endLive = watchAnswer(id, null)
       try {
-        await bridge().conversations.regenerate(id, allowed, knowledgeIds, answer.sendOnce)
+        const exchange = await bridge().conversations.regenerate(id, allowed, knowledgeIds, answer.sendOnce)
         endLive()
         clearRefusal(id)
         await loadMessages(id)
         await Promise.all([refreshEvents(), refreshHealthQuietly()])
         settleEvidence(id)
+        offerContinueIfDropped(id, exchange?.assistant)
       } catch (err) {
         endLive()
         const code = errorCode(err)
@@ -433,8 +451,31 @@ export const api = {
         }
       }
     },
-    /** The backend does not offer local continuation of an interrupted answer through the bridge yet. */
-    offerContinueLocally: (_id: string, _partialMessageId: string) => undefined,
+    /** Ask again whether to carry on here with an answer the company server left unfinished. */
+    offerContinueLocally: (id: string, partialMessageId: string) =>
+      useStore.setState({ continueLocally: { conversation_id: id, partial_message_id: partialMessageId } }),
+    /**
+     * "Continue on this computer" (M-09): move to this computer (moving to Local never asks) and carry
+     * on there: the message that could not be sent, or the answer that was cut off. The words show as
+     * they are written. True when it was answered here.
+     */
+    continueLocally: async (id: string, input: { partialMessageId: string } | { text: string }): Promise<boolean> => {
+      useStore.setState({ continueLocally: null })
+      const endLive = watchAnswer(id, 'text' in input ? input.text : null)
+      try {
+        await bridge().conversations.continueLocally(id, input)
+        endLive()
+        await Promise.all([loadMessages(id), afterConversation(id)(), refreshHealthQuietly()])
+        settleEvidence(id)
+        s().toast({ kind: 'success', title: 'Carrying on on this computer', description: 'This conversation now runs on this computer. Nothing more is sent to the company server.' })
+        return true
+      } catch (err) {
+        endLive()
+        await Promise.all([loadMessages(id), afterConversation(id)()]).catch(() => undefined)
+        reportFailure(err, 'Not carried on here')
+        return false
+      }
+    },
   },
 
   /**
@@ -559,6 +600,15 @@ export const api = {
         .models.resumeDownload(entryId)
         .then(() => refreshDownloads())
         .catch((err: unknown) => reportFailure(err, 'Download not carried on')),
+    /** "Try again" while the publisher cannot be reached: ask now instead of waiting for the next
+     * automatic attempt. A download still waiting is paused first, then carried on from its saved part. */
+    retryNow: (entryId: string) =>
+      void (async () => {
+        if (s().downloads[entryId]?.status === 'downloading') await bridge().models.pauseDownload(entryId)
+        await bridge().models.resumeDownload(entryId)
+      })()
+        .then(() => refreshDownloads())
+        .catch((err: unknown) => reportFailure(err, 'Download not carried on')),
     cancel: (entryId: string) =>
       void bridge()
         .models.cancelDownload(entryId)
@@ -627,7 +677,21 @@ export const api = {
     /** POST /models/catalogue/check: ask which list of AI models the publisher offers (runs even while the daily check is off). */
     checkCatalogue,
     /** The desktop app installs an update when AIOS closes (Electron main's updater). */
-    installUpdate: () => notInThisBuild('Installing an update from here'),
+    /** "Install when I close AIOS" (M-18): the signed update installs when AIOS closes. */
+    installUpdate: async (): Promise<void> => {
+      try {
+        const { scheduled } = await bridge().settings.installUpdate()
+        const version = s().settings.update_available?.version
+        if (scheduled) {
+          useStore.setState({ updateScheduled: true })
+          s().toast({ kind: 'success', title: `AIOS ${version ?? ''} installs when you close AIOS`.replace('  ', ' '), description: 'Your data is backed up first and put back if anything goes wrong. Keep working until then.' })
+        } else {
+          s().toast({ kind: 'info', title: 'There is no update to install', description: 'Check now looks for a new version of AIOS. Nothing was changed.' })
+        }
+      } catch (err) {
+        reportFailure(err, 'The update was not set to install')
+      }
+    },
     dismissUpdateNotice: () => s().dismissUpdateNotice(),
   },
 
@@ -658,6 +722,11 @@ export const api = {
         return { ok: true, result: { path: done.path, size_bytes: done.size_bytes, at: done.at, conversations: done.conversations } }
       } catch (err) {
         await refreshStatus().catch(() => undefined)
+        // The drive was unplugged or the network folder is gone: name the folder (design 0.9.4).
+        const folder = s().settings.backup_location
+        if (errorCode(err) === 'backup_location_unavailable' && folder) {
+          return { ok: false, error: `AIOS could not reach ${folder}. Check the drive is connected, then try again. Nothing was changed.` }
+        }
         return { ok: false, error: messageFor(err) }
       }
     },

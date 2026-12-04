@@ -570,6 +570,67 @@ def test_g06_a_company_conversation_is_answered_by_the_company_server(
     assert sent["messages"][-1] == {"role": "user", "content": "Hello"}
 
 
+def _company_conversation(api: TestClient) -> str:
+    project = api.post("/projects", json={"name": "P", "classification": "internal"}).json()
+    conv = api.post(f"/projects/{project['id']}/conversations", json={}).json()
+    moved = api.post(
+        f"/conversations/{conv['id']}/provider", json={"to": "company", "confirmed": True}
+    )
+    assert moved.status_code == 200, moved.text
+    return str(conv["id"])
+
+
+def test_m09_a_server_that_drops_before_any_words_is_unreachable(
+    company_settings: Settings,
+    db: Database,
+    gateway: TestClient,
+    local: FakeAnswers,
+    server: FakeServer,
+) -> None:
+    """Design 0.9.4 checklist 6: the send is taken back and named ``company_unreachable``, so the
+    app asks "Continue this conversation locally?" with the message kept in the box."""
+    r = router(gateway, local, provider(company_settings, server))
+    headers = {"Authorization": f"Bearer {LAUNCH_TOKEN}"}
+    with TestClient(create_app(company_settings, db, r), client=LOOPBACK, headers=headers) as api:
+        conv = _company_conversation(api)
+        server.fail_after = 0  # the server was checked a moment ago; now the connection is gone
+        resp = api.post(f"/conversations/{conv}/messages", json={"text": "Hello"})
+        assert resp.status_code == 502 and resp.json() == {"error": "company_unreachable"}
+        assert api.get(f"/conversations/{conv}/messages").json() == []
+        # Carry on here: moved to this computer (never asks) and answered by the local model.
+        local_reply = api.post(f"/conversations/{conv}/continue-locally", json={"text": "Hello"})
+        assert local_reply.status_code == 200, local_reply.text
+        body = local_reply.json()
+        assert body["conversation"]["current_provider"] == "local"
+        assert body["assistant"]["content"] == "Words from this computer."
+
+
+def test_m09_a_dropped_answer_is_kept_and_continued_here(
+    company_settings: Settings,
+    db: Database,
+    gateway: TestClient,
+    local: FakeAnswers,
+    server: FakeServer,
+) -> None:
+    """Design 0.9.4 checklist 7: the words so far are saved as a partial answer, and carrying on
+    here continues from it on this computer."""
+    r = router(gateway, local, provider(company_settings, server))
+    headers = {"Authorization": f"Bearer {LAUNCH_TOKEN}"}
+    with TestClient(create_app(company_settings, db, r), client=LOOPBACK, headers=headers) as api:
+        conv = _company_conversation(api)
+        server.fail_after = 2
+        resp = api.post(f"/conversations/{conv}/messages", json={"text": "Hello"})
+        assert resp.status_code == 200, resp.text
+        partial = resp.json()["assistant"]
+        assert partial["status"] == "partial" and partial["provider"] == "company"
+        assert partial["content"] == "Words from"
+        carried = api.post(
+            f"/conversations/{conv}/continue-locally", json={"partial_message_id": partial["id"]}
+        )
+        assert carried.status_code == 200, carried.text
+        assert carried.json()["assistant"]["continued_from"] == partial["id"]
+
+
 # ------------------------------------------------------------------ operator commands
 @pytest.mark.parametrize(
     "piped",

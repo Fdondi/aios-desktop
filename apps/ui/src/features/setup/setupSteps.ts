@@ -55,7 +55,7 @@ export interface Line {
 }
 
 /** The AI model as the backend reports it (download state, installed models). */
-export type ModelState = 'adding' | 'copying' | 'checking' | 'paused' | 'dropped' | 'damaged' | 'no-space' | 'skipped' | 'ready'
+export type ModelState = 'adding' | 'copying' | 'checking' | 'paused' | 'unreachable' | 'dropped' | 'damaged' | 'no-space' | 'skipped' | 'ready'
 
 export interface Facts {
   run: Record<RunStepId, RunStep>
@@ -100,6 +100,7 @@ function lineFor(id: LineId, f: Facts): Line | null {
       if (m === 'damaged') return { id, state: 'failed', title: 'The AI model did not pass its check', detail: 'AIOS removed it. Nothing from it was kept' }
       if (m === 'copying') return { id, state: 'current', title: 'Copying your AI model', detail: f.modelDetail }
       if (m === 'paused') return { id, state: 'paused', title: 'Download paused', detail: f.modelDetail }
+      if (m === 'unreachable') return { id, state: 'failed', title: 'AIOS cannot reach the place the AI model comes from', detail: 'Nothing has been lost' }
       if (m === 'dropped') return { id, state: 'failed', title: 'The connection dropped', detail: f.modelDetail }
       if (m === 'no-space') return { id, state: 'failed', title: 'Not enough free space for the AI model', detail: f.modelDetail }
       return { id, state: 'current', title: text.adding, detail: f.modelDetail, live: true }

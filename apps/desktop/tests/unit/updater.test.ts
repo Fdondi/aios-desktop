@@ -34,8 +34,31 @@ describe("ac-21 update check schedule", () => {
 
   it("never allows a downgrade or a pre-release from the feed", async () => {
     const { configureUpdater } = await import("../../src/main/updater.js");
-    const target = { autoDownload: true, allowDowngrade: true, allowPrerelease: true };
+    const target = { autoDownload: true, allowDowngrade: true, allowPrerelease: true, autoInstallOnAppQuit: true };
     configureUpdater(target, true);
-    expect(target).toEqual({ autoDownload: true, allowDowngrade: false, allowPrerelease: false });
+    expect(target).toEqual({ autoDownload: true, allowDowngrade: false, allowPrerelease: false, autoInstallOnAppQuit: false });
+  });
+});
+
+/** Design 0.9.4 checklist 13-14: "Install when I close AIOS", then how it went at the next start. */
+describe("update chosen by the person", () => {
+  it("nothing chosen: nothing to say", async () => {
+    const { outcomeFor } = await import("../../src/main/updater.js");
+    expect(outcomeFor(null, "0.2.0")).toBeNull();
+  });
+
+  it("this start is the new version: the update was installed", async () => {
+    const { outcomeFor } = await import("../../src/main/updater.js");
+    expect(outcomeFor({ version: "0.2.1", from: "0.2.0" }, "0.2.1")).toEqual({ kind: "installed", version: "0.2.1" });
+  });
+
+  it("still the old version after closing: the update did not complete", async () => {
+    const { outcomeFor } = await import("../../src/main/updater.js");
+    expect(outcomeFor({ version: "0.2.1", from: "0.2.0" }, "0.2.0")).toEqual({ kind: "failed", version: "0.2.1" });
+  });
+
+  it("a development build has no feed, so nothing is set to install", async () => {
+    const { installOnClose } = await import("../../src/main/updater.js");
+    expect(installOnClose("0.2.1")).toBe(false);
   });
 });

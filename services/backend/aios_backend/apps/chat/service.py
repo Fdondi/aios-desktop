@@ -127,7 +127,15 @@ def _new_id() -> str:
 # Why a linked cloud model did not answer (Option 1, part 6). When nothing at all came back, the
 # exchange is taken back and the person sees which reason, with nothing sent.
 PROVIDER_REFUSALS = frozenset(
-    {"resource_key_rejected", "resource_no_credit", "resource_busy", "resource_unreachable"}
+    {
+        "resource_key_rejected",
+        "resource_no_credit",
+        "resource_busy",
+        "resource_unreachable",
+        # The company server dropped before any words came back: the exchange is taken back and
+        # the person is asked whether to carry on on this computer (design 0.9.4, M-09).
+        "company_unreachable",
+    }
 )
 
 

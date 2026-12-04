@@ -3,6 +3,7 @@ import {
   Conversation,
   ConversationPatch,
   ConversationSummary,
+  ContinueExchange,
   EvidenceCheckpoint,
   EvidenceEvent,
   EvidenceExport,
@@ -73,6 +74,21 @@ export const chatHandlers: Record<string, Handler> = {
         send_once: SendOnce.parse(sendOnce) ?? [],
       }),
     ),
+  "conversations.continueLocally": async (b, id, input) => {
+    const body = z
+      .union([
+        z.object({ partialMessageId: Id }).strict(),
+        z.object({ text: z.string().min(1).max(200_000) }).strict(),
+      ])
+      .parse(input);
+    return ContinueExchange.parse(
+      await b.client.requestLong(
+        "POST",
+        `${conv(id)}/continue-locally`,
+        "partialMessageId" in body ? { partial_message_id: body.partialMessageId } : { text: body.text },
+      ),
+    );
+  },
   "conversations.maskingPreview": async (b, id, input) =>
     MaskPreview.parse(await b.client.request("POST", `${conv(id)}/masking/preview`, MaskPreviewInput.parse(input))),
   "conversations.maskingChoice": async (b, id, value, choice) => {
