@@ -63,8 +63,11 @@ export function SettingUpStep({ note, tier, skipped, onSkip, onUnskip, onBack, o
   const damaged = failed && download?.error_kind === 'damaged'
   const paused = status === 'paused'
   const downloading = status === 'downloading'
+  // The connection is down: said at once, while AIOS keeps asking by itself for up to 10 minutes.
+  const offline = (failed && download?.error_kind === 'connection') || (downloading && !!download?.retrying)
+  const noSpaceNow = failed && download?.error_kind === 'no_space'
 
-  const model: ModelState = installed ? 'ready' : skipped ? 'skipped' : !download && !enoughSpace ? 'no-space' : verifying ? 'checking' : damaged ? 'damaged' : failed ? 'dropped' : paused ? 'paused' : fromFile ? 'copying' : 'adding'
+  const model: ModelState = installed ? 'ready' : skipped ? 'skipped' : (!download && !enoughSpace) || noSpaceNow ? 'no-space' : verifying ? 'checking' : damaged ? 'damaged' : offline && !download?.received_bytes ? 'unreachable' : offline ? 'dropped' : failed ? 'dropped' : paused ? 'paused' : fromFile ? 'copying' : 'adding'
 
   const figures =
     model === 'adding' && download
@@ -128,9 +131,10 @@ export function SettingUpStep({ note, tier, skipped, onSkip, onUnskip, onBack, o
   let attention: { tone: 'brass' | 'deny'; text: string; action: React.ReactNode } | null = null
   if (anyFailed) attention = { tone: 'deny', text: 'Part of setting up did not finish. Trying again usually fixes this.', action: <Button size="sm" variant="primary" leading={<RotateCw className="size-3.5" />} onClick={retrySetup}>Try again</Button> }
   else if (model === 'paused') attention = { tone: 'brass', text: 'What has arrived is saved. Resume when you are ready.', action: <Button size="sm" variant="primary" leading={<Play className="size-3.5" />} onClick={() => api.models.resume(entryId)}>Resume</Button> }
-  else if (model === 'dropped') attention = { tone: 'deny', text: 'Check that this computer is online, then carry on from where it stopped.', action: <Button size="sm" variant="primary" leading={<RotateCw className="size-3.5" />} onClick={() => api.models.resume(entryId)}>Carry on</Button> }
+  else if (model === 'unreachable') attention = { tone: 'deny', text: 'Check that this computer is online, then carry on. Nothing has been lost. If a model file came with your installer, AIOS can use that instead.', action: <Button size="sm" variant="primary" leading={<RotateCw className="size-3.5" />} onClick={() => api.models.retryNow(entryId)}>Try again</Button> }
+  else if (model === 'dropped') attention = { tone: 'deny', text: 'Check that this computer is online, then carry on from where it stopped.', action: <Button size="sm" variant="primary" leading={<RotateCw className="size-3.5" />} onClick={() => api.models.retryNow(entryId)}>Carry on</Button> }
   else if (model === 'damaged') attention = { tone: 'deny', text: 'It was damaged or changed on the way. Downloading again usually fixes this.', action: <Button size="sm" variant="primary" leading={<RotateCw className="size-3.5" />} onClick={() => api.models.download(entryId)}>Download again</Button> }
-  else if (model === 'no-space') attention = { tone: 'deny', text: `Free about ${toFreeGb} GB, then try again. Nothing has been downloaded yet.`, action: <Button size="sm" variant="primary" leading={<RotateCw className="size-3.5" />} onClick={start}>Try again</Button> }
+  else if (model === 'no-space') attention = { tone: 'deny', text: `Free about ${toFreeGb} GB, then try again. ${download?.received_bytes ? 'What has arrived is saved.' : 'Nothing has been downloaded yet.'}`, action: <Button size="sm" variant="primary" leading={<RotateCw className="size-3.5" />} onClick={() => (download ? api.models.resume(entryId) : start())}>Try again</Button> }
   else if (model === 'skipped' && enoughSpace) attention = { tone: 'brass', text: 'AIOS will open without chat until an AI model is added.', action: <Button size="sm" onClick={resumeAfterSkip}>{download && !damaged ? 'Carry on downloading' : 'Download it now'}</Button> }
 
   return (
@@ -217,7 +221,7 @@ export function SettingUpStep({ note, tier, skipped, onSkip, onUnskip, onBack, o
             <p className="flex flex-wrap items-baseline gap-x-5 gap-y-1 px-1 text-sm leading-5">
               {canUseFile && (
                 <Button variant="link" className="text-sm" onClick={useInstallerFile}>
-                  Use the model file that came with my installer
+                  {model === 'unreachable' ? 'Use the model file that came with my installer instead' : 'Use the model file that came with my installer'}
                 </Button>
               )}
               {canSkip && (

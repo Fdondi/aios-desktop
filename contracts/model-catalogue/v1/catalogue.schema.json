@@ -236,6 +236,10 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 1
+        },
+        "replaces": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
         }
       },
       "allOf": [

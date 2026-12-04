@@ -284,9 +284,13 @@ def test_d07_the_download_waits_for_the_network_to_come_back(
     mirror.down = True
     runtime.post("/models/downloads", json={"entry_id": tiny_entry.id})
     time.sleep(0.1)  # several attempts, still inside the 0.3 s window
-    assert runtime.get(f"/models/downloads/{tiny_entry.id}").json()["status"] == "downloading"
+    waiting = runtime.get(f"/models/downloads/{tiny_entry.id}").json()
+    assert waiting["status"] == "downloading"
+    # The screens say at once that the publisher cannot be reached (design 0.9.4, checklist 1-2).
+    assert waiting["retrying"] is True
     mirror.down = False
-    wait_for(runtime, tiny_entry.id, "done")
+    done = wait_for(runtime, tiny_entry.id, "done")
+    assert done["retrying"] is False
 
 
 def test_d07_pause_while_waiting_for_the_network(

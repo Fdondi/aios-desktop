@@ -165,7 +165,7 @@ export function ChatPane({ conversation, project, onBack }: { conversation: Conv
 
       {/* Notices */}
       <FallbackNotice className="mx-5 mt-3 max-w-[760px] self-center" />
-      <span className="sr-only" role="status">{busy ? (generation?.phase === 'streaming' ? 'Answering' : generation?.phase === 'preparing' ? 'Reading the conversation so far' : 'Starting up') : ''}</span>
+      <span className="sr-only" role="status">{busy ? (generation?.phase === 'streaming' ? 'Answering' : generation?.phase === 'loading_engine' ? 'Starting up' : messages.some((m) => m.id === generation?.message_id && m.preparing) ? 'Reading the conversation so far' : 'Working on an answer') : ''}</span>
       {health.writer === 'unavailable' && (
         <div className="border-b border-line-soft bg-paper px-5 py-1.5" role="status">
           <p className="mx-auto max-w-[760px] text-xs text-ink-50">
@@ -212,7 +212,7 @@ export function ChatPane({ conversation, project, onBack }: { conversation: Conv
                   generating={busy}
                   phase={busy && generation?.message_id === m.id ? generation.phase : null}
                   onRegenerate={() => api.conversations.regenerate(conversation.id, conversation.current_provider === 'local' ? (chosenDocs ?? []) : [])}
-                  onContinueLocally={() => api.conversations.offerContinueLocally(conversation.id, m.id)}
+                  onContinueLocally={() => void api.conversations.continueLocally(conversation.id, { partialMessageId: m.id })}
                   highlighted={highlightId === m.id}
                 />
               )

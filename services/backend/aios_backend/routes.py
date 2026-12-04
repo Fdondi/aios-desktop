@@ -4,6 +4,7 @@ Routes stay thin: they take ``db: Db`` / ``session: DbSession`` and never import
 ``/system/status`` only puts together what the apps already report.
 """
 
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Request
@@ -48,6 +49,8 @@ class EngineSummary(BaseModel):
 class WriterSummary(BaseModel):
     state: Literal["ok", "unavailable"]
     pending: int
+    # When events that had to wait were all recorded ("Activity recording has caught up").
+    caught_up_at: datetime | None = None
 
 
 class CompanySummary(BaseModel):
@@ -106,7 +109,11 @@ def system_status(
         database=db.status(),
         version=VERSION,
         engine=EngineSummary(state=eng.state, build=eng.build, loaded_model_id=eng.loaded_model_id),
-        writer=WriterSummary(state=writer.writer, pending=writer.pending),
+        writer=WriterSummary(
+            state=writer.writer,
+            pending=writer.pending,
+            caught_up_at=components.evidence_caught_up_at,
+        ),
         company=CompanySummary(
             enabled=providers.company_enabled,
             reachable=company.reachable if company else False,

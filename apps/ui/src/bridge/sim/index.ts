@@ -623,6 +623,9 @@ export const simBridge: AiosBridge = {
       state.settings.last_update_check = now();
       return { ...state.settings };
     },
+    // The preview has no update feed: nothing is ever ready to install.
+    installUpdate: async () => ({ scheduled: false }),
+    updateOutcome: async () => null,
     checkCatalogue: async () => {
       state.settings.last_catalogue_check = now();
       return { version: CATALOGUE_VERSION, changed: false, checked_at: now() };
@@ -845,6 +848,8 @@ export const simBridge: AiosBridge = {
       });
       return { user: null, assistant: { ...last! } };
     },
+    // The preview has no company server, so nothing is ever on it to carry on from.
+    continueLocally: async () => fail("company_provider_disabled"),
     providers: async () => ({ local_ready: state.models.length > 0, company_enabled: false }),
     // The preview answers in one go (see `send`), so nothing is ever being written to stop.
     generation: async () => ({ generating: false, message_id: null, phase: null, provider: null, text: null }),

@@ -273,7 +273,12 @@ interface PickedFile {
   path?: string
 }
 
-type ImportPhase = { kind: 'pick' } | { kind: 'working' } | { kind: 'done'; result: ImportResult } | { kind: 'failed'; error: string }
+type ImportPhase = { kind: 'pick' } | { kind: 'working' } | { kind: 'done'; result: ImportResult } | { kind: 'failed'; error: string; code?: string }
+
+/** A file whose checks did not pass: damaged on the way, or changed after it was saved. */
+const DAMAGED = ['p_checksum', 'p_reference', 'p_unlisted', 'p_missing']
+/** Not a project file this version can read at all. */
+const NOT_A_PROJECT = ['p_zip', 'p_format', 'file_not_readable']
 
 function ImportFlow({ onBusy, onClose }: { onBusy: (b: boolean) => void; onClose: () => void }) {
   const navigate = useNavigate()
@@ -288,7 +293,7 @@ function ImportFlow({ onBusy, onClose }: { onBusy: (b: boolean) => void; onClose
     onBusy(true)
     try {
       const outcome = await api.projects.importPackage(file.path)
-      setPhase(outcome.ok ? { kind: 'done', result: outcome.result } : { kind: 'failed', error: outcome.error })
+      setPhase(outcome.ok ? { kind: 'done', result: outcome.result } : { kind: 'failed', error: outcome.error, code: outcome.code })
     } catch (e) {
       setPhase({ kind: 'failed', error: e instanceof Error ? e.message : 'No reason was given.' })
     } finally {
@@ -408,12 +413,25 @@ function ImportFlow({ onBusy, onClose }: { onBusy: (b: boolean) => void; onClose
         </div>
 
         {failed ? (
-          <Callout tone="deny" title="This file is damaged or was changed. Nothing was added.">
-            Ask whoever sent it to save the project again, then try the new file.
-            <Disclosure label="Details" className="mt-1">
-              <Mono className="break-words">{phase.error}</Mono>
-            </Disclosure>
-          </Callout>
+          phase.code && NOT_A_PROJECT.includes(phase.code) ? (
+            <Callout tone="deny" title="This is not a project file AIOS can read. Nothing was added.">
+              Choose a file that ends .aiosproj, saved from AIOS with Save as a file.
+              <Disclosure label="Details" className="mt-1">
+                <Mono className="break-words">{phase.error}</Mono>
+              </Disclosure>
+            </Callout>
+          ) : phase.code && !DAMAGED.includes(phase.code) ? (
+            <Callout tone="deny" title="The project was not added. Nothing was changed.">
+              {phase.error}
+            </Callout>
+          ) : (
+            <Callout tone="deny" title="This file is damaged or was changed. Nothing was added.">
+              Ask whoever sent it to save the project again, then try the new file.
+              <Disclosure label="Details" className="mt-1">
+                <Mono className="break-words">{phase.error}</Mono>
+              </Disclosure>
+            </Callout>
+          )
         ) : working ? (
           <WorkingRow label="Checking the file" detail="Nothing is added until every check passes." />
         ) : (

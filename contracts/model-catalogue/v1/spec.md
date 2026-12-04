@@ -58,6 +58,13 @@ Optional fields, used to work out where a model fits and how fast it writes on t
 | `expert_bytes` | integer ≥ 0 | Mixture-of-experts only: bytes of the expert weights in the artefact |
 | `expert_share_per_token` | number in (0, 1] | Mixture-of-experts only: share of `expert_bytes` read for each token (experts used ÷ experts) |
 
+Optional field for telling people a newer version of their model is out (added for the 0.9.4
+design; an entry without it replaces nothing):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `replaces` | string `^[a-z0-9][a-z0-9._-]{1,63}$` | `id` of the entry this one is a newer version of. AI models offers it as an update to whoever has that entry installed |
+
 ## 4 `source_weights_digest`
 
 1. Take every `*.safetensors` file of `upstream.repo` at `upstream.revision`.

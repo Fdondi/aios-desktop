@@ -5,10 +5,12 @@ its HTTP API with the derived token, exactly as backend.exe reaches evidence-wri
 transport is in-process. The backend's own code never imports the writer (AC-14).
 """
 
+import asyncio
 import io
 import json
 import zipfile
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ from fastapi.testclient import TestClient
 from tests.conftest import LAUNCH_TOKEN, LOOPBACK
 from tests.test_setup import first_run
 
+from aios_backend.components import Components
 from aios_backend.config import Settings
 from aios_backend.evidence import pump
 from aios_backend.evidence.client import HttpWriterClient, WriterUnavailable
@@ -411,3 +414,90 @@ def test_a_new_recovery_key_waits_for_the_writer(
     resp = app_client.post("/recovery-key")
     assert resp.status_code == 503 and resp.json() == {"error": "writer_unavailable"}
     assert settings.recovery_pkg.read_bytes() == before  # the old package and key still work
+
+
+def _until(check: Any, tries: int = 300) -> Any:
+    async def wait() -> None:
+        for _ in range(tries):
+            if check():
+                return
+            await asyncio.sleep(0.01)
+
+    return wait()
+
+
+def _record_one(db: Database) -> None:
+    from db import outbox
+
+    with db.session() as session:
+        outbox.record(session, "model_installed", actor="app", body={"model_id": "m", "count": 1})
+        session.commit()
+
+
+@pytest.fixture
+def own_writer(
+    app_client: TestClient, writer: FlakyWriter, monkeypatch: pytest.MonkeyPatch
+) -> FlakyWriter:
+    """After first run, the app's own pump is kept off the writer; the test runs its own pump."""
+    first_run(app_client)
+    writer.down = True
+    monkeypatch.setattr(pump, "INTERVAL_S", 0.01)
+    return FlakyWriter(writer.inner)
+
+
+def test_caught_up_after_the_writer_comes_back(db: Database, own_writer: FlakyWriter) -> None:
+    """Error messages vs design, situation 2: recording paused, an answer waited, recording
+    runs again: the backend says when everything that waited is recorded."""
+    components = Components()
+
+    async def scenario() -> None:
+        own_writer.down = True
+        task = asyncio.create_task(pump.run(db, own_writer, components))  # type: ignore[arg-type]
+        _record_one(db)
+        await asyncio.sleep(0.1)
+        assert components.evidence_caught_up_at is None
+        own_writer.down = False
+        await _until(lambda: components.evidence_caught_up_at is not None)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert components.evidence_caught_up_at is not None
+    assert pump.waiting(db) == 0
+
+
+def test_caught_up_after_a_restart_with_events_left_from_last_time(
+    db: Database, own_writer: FlakyWriter
+) -> None:
+    _record_one(db)  # left in the outbox when the last run ended with the writer down
+    components = Components()
+    started = datetime.now(UTC)  # this "process" started after the event was queued
+
+    async def scenario() -> None:
+        task = asyncio.create_task(
+            pump.run(db, own_writer, components, left_before=started)  # type: ignore[arg-type]
+        )
+        await _until(lambda: components.evidence_caught_up_at is not None)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert components.evidence_caught_up_at is not None
+
+
+def test_an_ordinary_start_says_nothing_about_catching_up(
+    db: Database, own_writer: FlakyWriter
+) -> None:
+    pump.drain(db, own_writer)  # type: ignore[arg-type]
+    components = Components()
+    started = datetime.now(UTC)
+    _record_one(db)  # queued while this run starts up, before the pump: nothing waited
+
+    async def scenario() -> None:
+        task = asyncio.create_task(
+            pump.run(db, own_writer, components, left_before=started)  # type: ignore[arg-type]
+        )
+        await asyncio.sleep(0.2)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert pump.waiting(db) == 0
+    assert components.evidence_caught_up_at is None

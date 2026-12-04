@@ -53,6 +53,9 @@ class Job:
     received_bytes: int = 0
     speed_bps: int = 0
     error: str | None = None
+    # True while the connection is down and the worker waits to ask again (D-07): the screens say
+    # at once that the publisher cannot be reached, instead of after ``give_up_after`` seconds.
+    retrying: bool = False
     started_at: datetime = field(default_factory=utcnow)
     pause: threading.Event = field(default_factory=threading.Event)
     cancel: threading.Event = field(default_factory=threading.Event)
@@ -106,6 +109,7 @@ class Downloads:
             return job
         job.pause.clear()
         job.error = None
+        job.retrying = False
         job.status = "queued"
         self._run(job, mirror, install)
         return job
@@ -182,9 +186,14 @@ def _fetch_all(job: Job, mirror: ModelMirror, retry: RetryPolicy) -> bool:
             if job.received_bytes > before:
                 attempt, last_progress = 0, time.monotonic()
             if time.monotonic() - last_progress >= retry.give_up_after:
+                job.retrying = False
                 raise
             job.speed_bps = 0
+            if not job.retrying:
+                job.retrying = True
+                job.tell()
             if not _wait(job, retry.delay(attempt)):
+                job.retrying = False
                 return False
             attempt += 1
 
@@ -198,6 +207,7 @@ def _fetch_once(job: Job, mirror: ModelMirror) -> bool:
                 return False
             out.write(chunk)
             out.flush()
+            job.retrying = False
             fetched += len(chunk)
             job.received_bytes += len(chunk)
             job.speed_bps = int(fetched / max(time.monotonic() - began, 1e-3))

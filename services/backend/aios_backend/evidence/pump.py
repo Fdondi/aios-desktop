@@ -11,6 +11,7 @@ when the writer comes back is replayed in order.
 
 import asyncio
 import json
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import case, func, select
@@ -23,6 +24,7 @@ from aios_backend.evidence.client import WriterClient, WriterUnavailable
 from aios_common.canonical import utc_time
 from aios_common.logging import get_logger, log_event
 from db import lookups
+from db.base import utcnow
 from db.models import EvidenceOutbox
 from db.session import Database
 
@@ -145,17 +147,61 @@ def shutdown_checkpoint(db: Database, writer: WriterClient) -> None:
         session.commit()
 
 
-async def run(db: Database, writer: WriterClient, components: Components) -> None:
+def waiting(db: Database, before: datetime | None = None) -> int:
+    """Events still waiting for the writer (``before``: only those queued before that time).
+    None waiting while no store exists yet: first-run events wait for it, not for the writer."""
+    with db.session() as session:
+        if lookups.store_identity(session) is None:
+            return 0
+        query = (
+            select(func.count())
+            .select_from(EvidenceOutbox)
+            .where(EvidenceOutbox.seq.is_(None), EvidenceOutbox.type.not_in(WRITER_ONLY))
+        )
+        if before is not None:
+            query = query.where(EvidenceOutbox.time < before)
+        return int(session.scalar(query) or 0)
+
+
+async def _count(db: Database, before: datetime | None = None) -> int:
+    try:
+        return await asyncio.to_thread(waiting, db, before)
+    except Exception:  # the store is locked: treated as nothing waiting
+        return 0
+
+
+#: When this backend process started (this module is imported at start-up): events queued before
+#: it were left by the last run, which ends by flushing what it can, so the writer was down then.
+PROCESS_START = utcnow()
+
+
+async def run(
+    db: Database,
+    writer: WriterClient,
+    components: Components,
+    left_before: datetime | None = None,
+) -> None:
     """Background loop for the app's lifetime. A writer that does not answer marks the
-    component failed (shown in Settings > Health); events stay pending and are retried."""
+    component failed (shown in Settings > Health); events stay pending and are retried.
+
+    Events that had to wait (queued while the writer was down, or left from the last run, which
+    ends by flushing everything it can) set ``components.evidence_caught_up_at`` once they are
+    all recorded, so the window can say "Activity recording has caught up". ``left_before``:
+    events queued before then count as left from the last run (default: this process's start)."""
+    backlog = await _count(db, before=left_before or PROCESS_START) > 0
     while True:
         try:
             sent = await asyncio.to_thread(drain, db, writer)
             components.evidence_writer = ComponentState.OK
+            if backlog and sent < BATCH and await _count(db) == 0:
+                backlog = False
+                components.evidence_caught_up_at = utcnow()
+                log_event(log, "writer_caught_up")
         except WriterUnavailable as exc:
             if components.evidence_writer is not ComponentState.FAILED:
                 log_event(log, "writer_unavailable", error_code=exc.code, status=exc.status)
             components.evidence_writer = ComponentState.FAILED
+            backlog = backlog or await _count(db) > 0
             sent = 0
         except Exception as exc:  # e.g. the store is locked: retry later
             log_event(log, "pump_error", error_code=type(exc).__name__)

@@ -125,8 +125,9 @@ export function AssistantMessage({ message, modelName, project, isLast, generati
         </div>
       )}
 
-      {message.status === 'partial' && message.continuation_offered && (
-        <div className="mt-3 flex items-center gap-2 rounded-lg border border-brass/40 bg-brass-soft px-3 py-2 text-sm text-ink">
+      {/* A company answer cut off by a dropped connection, not yet carried on here (design: Connection lost mid-answer). */}
+      {message.status === 'partial' && message.provider === 'company' && isLast && !generating && (
+        <div role="status" className="mt-3 flex items-center gap-2 rounded-lg border border-brass/40 bg-brass-soft px-3 py-2 text-sm text-ink">
           <span className="flex-1">The connection dropped before the answer finished. You can carry on from here on this computer.</span>
           <Button size="sm" variant="primary" onClick={onContinueLocally}>Continue on this computer</Button>
         </div>

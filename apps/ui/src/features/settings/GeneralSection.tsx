@@ -76,13 +76,14 @@ function UpdateOutcome({ notice }: { notice: UpdateNotice }) {
 /* ---------------- Update ready ---------------- */
 
 function UpdateReady({ version }: { version: string }) {
+  const scheduled = useStore((s) => s.updateScheduled)
   return (
     <Callout
       tone="info"
       title={`AIOS ${version} is ready`}
       action={
-        <Button variant="primary" size="sm" onClick={() => api.settings.installUpdate()}>
-          Install when I close AIOS
+        <Button variant="primary" size="sm" disabled={scheduled} onClick={() => void api.settings.installUpdate()}>
+          {scheduled ? 'Installs when you close AIOS' : 'Install when I close AIOS'}
         </Button>
       }
     >

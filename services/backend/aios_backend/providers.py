@@ -51,7 +51,13 @@ class ProviderRefused(EngineError):
     ``resource_unreachable``)."""
 
     PASSED_ON = frozenset(
-        {"resource_key_rejected", "resource_no_credit", "resource_busy", "resource_unreachable"}
+        {
+            "resource_key_rejected",
+            "resource_no_credit",
+            "resource_busy",
+            "resource_unreachable",
+            "company_unreachable",
+        }
     )
 
     def __init__(self, code: str) -> None:

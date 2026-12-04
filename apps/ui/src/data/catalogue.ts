@@ -15,6 +15,18 @@ export function setCatalogue(entries: CatalogueEntry[]): void {
 /** The smallest computer AIOS runs on (the same rule as the backend, apps/models/fit.py). */
 export const MINIMUM_PROFILE = { ram_gb: 8, free_disk_gb: 10 }
 
+/** Entries that are a newer version of another entry. Read each time: the list comes from the
+ * backend after start-up and again after each catalogue check. */
+export function newerVersions(): CatalogueEntry[] {
+  return CATALOGUE.filter((e) => !!e.replaces)
+}
+
+/** A newer version of an installed AI model that is not installed itself (the "New" tag). */
+export function newerVersionOut(installed: ReadonlyArray<{ id: string; catalogue_entry_id?: string | null }>): CatalogueEntry | undefined {
+  const has = (id: string) => installed.some((m) => m.id === id || m.catalogue_entry_id === id)
+  return newerVersions().find((e) => has(e.replaces!) && !has(e.entry_id))
+}
+
 export function catalogueEntry(id: string | null | undefined): CatalogueEntry | undefined {
   return CATALOGUE.find((e) => e.entry_id === id)
 }
