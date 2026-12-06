@@ -173,7 +173,9 @@ export interface DownloadState {
   speed_bps: number
   error?: string
   /** 'damaged' means the file failed its check and was removed; the download starts again from zero. */
-  error_kind?: 'connection' | 'damaged'
+  error_kind?: 'connection' | 'damaged' | 'no_space'
+  /** The connection is down and AIOS is asking again by itself (it gives up after 10 minutes). */
+  retrying?: boolean
   started_at: string
 }
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AiosBridge, DownloadState, Exchange, Health, InstalledModel, Settings, SetupStatus } from "@aios/bridge-contract";
 import { RECOVERY_KEY_LENGTH, api } from "@/lib/api";
-import { ANSWER_POLL_MS, hydrate, refreshDownloads, refreshEvents, refreshHealth, resetEngineMemory, stopWatchingDownloads, watchAnswer } from "./live";
+import { ANSWER_POLL_MS, applySystemStatus, hydrate, refreshDownloads, refreshEvents, refreshHealth, resetCaughtUpForTests, resetEngineMemory, stopWatchingDownloads, watchAnswer } from "./live";
 import { selectRecommendedEntry, useStore } from "@/lib/store";
 
 const STATUS: SetupStatus = {
@@ -167,6 +167,7 @@ let fake: ReturnType<typeof fakeBridge>;
 beforeEach(() => {
   useStore.getState().resetFirstRun();
   resetEngineMemory();
+  resetCaughtUpForTests();
   fake = fakeBridge();
   window.aios = fake.bridge;
 });
@@ -504,6 +505,50 @@ describe("desktop app: the suggested model downloads from Hugging Face (ac-02)",
     fake.bridge.models.downloads = vi.fn(async () => [{ ...state("failed", 300), error: "mirror_unreachable" }]);
     await refreshDownloads();
     expect(useStore.getState().downloads[ENTRY]?.error).toMatch(/publisher could not be reached/);
+    expect(useStore.getState().downloads[ENTRY]?.error_kind).toBe("connection");
+  });
+
+  it("a file that did not pass its check is told as damaged, not as a dropped connection (checklist 4)", async () => {
+    fake.bridge.models.downloads = vi.fn(async () => [{ ...state("failed", 0), error: "digest_mismatch" }]);
+    await refreshDownloads();
+    expect(useStore.getState().downloads[ENTRY]?.error_kind).toBe("damaged");
+  });
+
+  it("says at once that the publisher cannot be reached while AIOS keeps asking (checklist 1-2)", async () => {
+    fake.bridge.models.downloads = vi.fn(async () => [{ ...state("downloading", 0), retrying: true }]);
+    await refreshDownloads();
+    expect(useStore.getState().downloads[ENTRY]).toMatchObject({ status: "downloading", retrying: true });
+    stopWatchingDownloads();
+  });
+});
+
+describe("desktop app: the company server (checklist 6-7)", () => {
+  const remote = (code: string) => new Error(`Error invoking remote method 'aios:invoke': Error: ${code}`);
+
+  it("a company server that cannot be reached asks whether to carry on here, keeping the message", async () => {
+    fake.bridge.conversations.send = vi.fn(async () => {
+      throw remote("company_unreachable");
+    });
+    const result = await api.conversations.send("conv-1", "hello");
+    expect(result).toMatchObject({ ok: false, reason: "company_unreachable" });
+    expect(useStore.getState().continueLocally).toEqual({ conversation_id: "conv-1", pending_text: "hello" });
+  });
+
+  it("an answer cut off by the company server is offered to carry on here", async () => {
+    fake.bridge.conversations.send = vi.fn(
+      async () => ({ user: null, assistant: { id: "m-9", status: "partial", provider: "company" } }) as unknown as Exchange,
+    );
+    expect(await api.conversations.send("conv-1", "hello")).toEqual({ ok: true });
+    expect(useStore.getState().continueLocally).toEqual({ conversation_id: "conv-1", partial_message_id: "m-9" });
+    expect(useStore.getState().toasts.at(-1)?.title).toBe("The connection to the company server dropped");
+  });
+
+  it("Continue on this computer moves the conversation here and carries on", async () => {
+    fake.bridge.conversations.continueLocally = vi.fn(async () => ({}) as never);
+    useStore.setState({ continueLocally: { conversation_id: "conv-1", partial_message_id: "m-9" } });
+    expect(await api.conversations.continueLocally("conv-1", { partialMessageId: "m-9" })).toBe(true);
+    expect(fake.bridge.conversations.continueLocally).toHaveBeenCalledWith("conv-1", { partialMessageId: "m-9" });
+    expect(useStore.getState().continueLocally).toBeNull();
   });
 });
 
@@ -551,5 +596,43 @@ describe("desktop app: live answers and Stop", () => {
     useStore.setState({ generation: { conversation_id: "c-1", message_id: "m-live", phase: "streaming", provider: "local" } });
     api.conversations.stop();
     await vi.waitFor(() => expect(fake.bridge.conversations.stop).toHaveBeenCalledWith("c-1"));
+  });
+});
+
+describe("activity recording caught up (error messages vs design, situation 2)", () => {
+  const status = (caught_up_at: string | null, state: "ok" | "unavailable" = "ok") => ({
+    backend: "ok",
+    database: "ok",
+    version: "0.1.0",
+    engine: { state: "no_model", build: null, loaded_model_id: null },
+    writer: { state, pending: 0, caught_up_at },
+    company: { enabled: false, reachable: false, base_url: null, model_name: null },
+    generating_conversation_id: null,
+  });
+  const caughtUp = () => useStore.getState().toasts.filter((t) => t.title === "Activity recording has caught up");
+  beforeEach(() => useStore.setState({ toasts: [] }));
+
+  it("says so once when the backend has recorded what waited while AIOS runs", () => {
+    applySystemStatus(status(null, "unavailable"));
+    expect(caughtUp()).toHaveLength(0);
+    const at = new Date().toISOString();
+    applySystemStatus(status(at));
+    applySystemStatus(status(at));
+    expect(caughtUp()).toHaveLength(1);
+    expect(caughtUp()[0].description).toBe("Everything that happened while it was paused is now in the record.");
+  });
+
+  it("says so after AIOS was started again and caught up before the window first looked", () => {
+    applySystemStatus(status(new Date(Date.now() - 5_000).toISOString()));
+    expect(caughtUp()).toHaveLength(1);
+  });
+
+  it("says nothing on an ordinary start, nor for an old catch-up when the window opens later", () => {
+    applySystemStatus(status(null, "unavailable"));
+    applySystemStatus(status(null));
+    expect(caughtUp()).toHaveLength(0);
+    resetCaughtUpForTests();
+    applySystemStatus(status(new Date(Date.now() - 10 * 60_000).toISOString()));
+    expect(caughtUp()).toHaveLength(0);
   });
 });

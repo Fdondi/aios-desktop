@@ -52,6 +52,7 @@ class Entry:
     context_bytes_per_token: int | None = None  # memory one token of context takes
     expert_bytes: int = 0  # mixture-of-experts: bytes of the expert weights in the file
     expert_share_per_token: float = 1.0  # ...and the share of them read for each word
+    replaces: str | None = None  # id of the entry this one is a newer version of (optional)
 
 
 def _entry(raw: dict[str, Any]) -> Entry:
@@ -82,6 +83,7 @@ def _entry(raw: dict[str, Any]) -> Entry:
         context_bytes_per_token=raw.get("context_bytes_per_token"),
         expert_bytes=raw.get("expert_bytes", 0),
         expert_share_per_token=raw.get("expert_share_per_token", 1.0),
+        replaces=raw.get("replaces"),
     )
 
 

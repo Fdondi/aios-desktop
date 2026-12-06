@@ -37,7 +37,12 @@ export const SystemStatus = z.object({
     build: z.enum(["cpu", "vulkan"]).nullable(),
     loaded_model_id: z.string().nullable(),
   }),
-  writer: z.object({ state: z.enum(["ok", "unavailable"]), pending: z.number().int() }),
+  writer: z.object({
+    state: z.enum(["ok", "unavailable"]),
+    pending: z.number().int(),
+    /** When events that had to wait were all recorded ("Activity recording has caught up"). */
+    caught_up_at: z.string().nullable().optional(),
+  }),
   company: z.object({
     enabled: z.boolean(),
     reachable: z.boolean(),
@@ -715,6 +720,10 @@ export type MaskingTerm = z.infer<typeof MaskingTerm>;
 export const Exchange = z.object({ user: Message.nullable(), assistant: Message });
 export type Exchange = z.infer<typeof Exchange>;
 
+/** POST /conversations/{id}/continue-locally: moved to this computer, and the answer written here. */
+export const ContinueExchange = z.object({ conversation: Conversation, user: Message.nullable(), assistant: Message });
+export type ContinueExchange = z.infer<typeof ContinueExchange>;
+
 /** The summary of the earlier part of a long conversation (M-07). */
 export const ConversationSummary = z.object({
   id: z.string(),
@@ -849,6 +858,8 @@ export const CatalogueEntry = z.object({
   min_vram_gb: z.number().int(),
   mirror_url: z.string(),
   description: z.string(),
+  /** Optional: the entry this one is a newer version of. */
+  replaces: z.string().nullable().optional(),
 });
 export type CatalogueEntry = z.infer<typeof CatalogueEntry>;
 
@@ -949,6 +960,8 @@ export const DownloadState = z.object({
   total_bytes: z.number().int(),
   speed_bps: z.number().int(),
   error: z.string().nullable(),
+  /** Optional: the connection is down and AIOS is asking again (shown at once, not after 10 minutes). */
+  retrying: z.boolean().optional(),
   started_at: z.string(),
 });
 export type DownloadState = z.infer<typeof DownloadState>;
@@ -1123,6 +1136,11 @@ export interface AiosBridge {
     network(): Promise<AllowlistEntry[]>;
     /** Runs the signed update feed check in main and records the result (a manual check). */
     checkForUpdates(): Promise<Settings>;
+    /** "Install when I close AIOS": the signed update installs when AIOS closes. ``scheduled`` is
+     * false when there is nothing to install (no update ready, or a development build). */
+    installUpdate(): Promise<{ scheduled: boolean }>;
+    /** How an update chosen before this start went; null when none was chosen. */
+    updateOutcome(): Promise<{ kind: "installed" | "failed"; version: string } | null>;
     /** Asks the model mirror which catalogue it offers (a manual check). */
     checkCatalogue(): Promise<CatalogueCheck>;
     /** What is hidden before a message goes to a cloud AI model. */
@@ -1175,6 +1193,9 @@ export interface AiosBridge {
     send(id: string, text: string, knowledgeIds?: string[], allowed?: boolean, sendOnce?: string[]): Promise<Exchange>;
     /** ``knowledgeIds``: documents to ask it with again (those chosen in the composer). */
     regenerate(id: string, allowed?: boolean, knowledgeIds?: string[], sendOnce?: string[]): Promise<Exchange>;
+    /** The company server could not be reached, or dropped part-way through an answer: move to this
+     * computer (never asks) and carry on there. Exactly one of ``partialMessageId`` or ``text``. */
+    continueLocally(id: string, input: { partialMessageId: string } | { text: string }): Promise<ContinueExchange>;
     /** What a send, Ask again or move would send to a cloud model, with what is hidden. */
     maskingPreview(id: string, input: MaskPreviewInput): Promise<MaskPreview>;
     /** "Always send in this conversation" (send), "Hide this" (hide), or back to AIOS (null). */

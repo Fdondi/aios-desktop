@@ -3,7 +3,7 @@ import { NavLink, useLocation, useNavigate, useParams } from 'react-router'
 import { Archive, ChevronDown, ChevronsLeft, ChevronsRight, FolderPlus, Plus, Search } from 'lucide-react'
 import { ART } from '@/assets/icons'
 import { cn } from '@/lib/cn'
-import { CATALOGUE } from '@/data/catalogue'
+import { newerVersionOut } from '@/data/catalogue'
 import { useStore } from '@/lib/store'
 import { useExtras } from '@/lib/extras'
 import { useNetwork, useNetworkSkill } from '@/lib/networkSecurity'
@@ -21,7 +21,6 @@ export type SidebarMode = 'full' | 'rail' | 'sheet'
 
 /** The catalogue entry that is a newer version of an installed model (src/data/catalogue.ts). */
 // The catalogue entry that is a newer version of another one, when there is one (`replaces`).
-const NEWER_MODEL_ID = CATALOGUE.find((e) => e.replaces)?.entry_id ?? null
 
 /**
  * Primary navigation: the six things AIOS is, then projects, then Settings.
@@ -55,17 +54,17 @@ export function Sidebar({ mode = 'full', onCollapse, onExpand }: { mode?: Sideba
 
   // "New" beside AI models: green, with a soft pulse three times, from the moment a newer model is listed until the page is opened; quiet after that until it is installed.
   // A newer AI model is out when the backend's catalogue lists one that replaces another.
-  const newModelOut = CATALOGUE.some((e) => !!e.replaces)
-  const newerInstalled = useStore((s) => s.installedModels.some((m) => m.id === NEWER_MODEL_ID))
+  const installedModels = useStore((s) => s.installedModels)
   const modelsSeen = useExtras((s) => s.modelsSeen)
-  // Only when the catalogue really lists a newer version of an AI model (`replaces`).
-  const newModel = NEWER_MODEL_ID !== null && newModelOut && !newerInstalled
+  // Only when the catalogue really lists a newer version of an installed AI model (`replaces`),
+  // and that newer version is not installed yet.
+  const newModel = !!newerVersionOut(installedModels)
+  const newModelUnseen = newModel && !modelsSeen
 
   // Network security has a line only while the skill is added. Off, the line stays and says so.
   // A dot marks something new or changed since the screen was last opened; opening the screen clears it.
   const network = useNetworkSkill()
   const networkNews = useNetwork((s) => s.unseen)
-  const newModelUnseen = newModel && !modelsSeen
 
   const engine = useEngineStatus()
   const backup = backupStatus(settings)

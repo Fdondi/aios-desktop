@@ -228,16 +228,39 @@ export function DownloadArea({ entry, download }: { entry: CatalogueEntry; downl
   const checking = download.status === 'verifying'
   const failed = download.status === 'failed'
   const paused = download.status === 'paused'
-  const title = checking ? 'Checking the file' : failed ? 'The connection dropped. What has arrived is saved.' : paused ? 'Paused' : 'Downloading'
+  // The connection is down: said at once, while AIOS keeps asking by itself (it gives up after 10 minutes).
+  const waiting = download.status === 'downloading' && !!download.retrying
+  const nothingYet = download.received_bytes === 0
+  const noSpace = failed && download.error_kind === 'no_space'
+  const trouble = failed || waiting
+  const title = checking
+    ? 'Checking the file'
+    : noSpace
+      ? 'Not enough free space on this computer for this AI model.'
+      : trouble && nothingYet
+        ? 'AIOS cannot reach the place the AI model comes from.'
+        : trouble
+          ? 'The connection dropped. What has arrived is saved.'
+          : paused
+            ? 'Paused'
+            : 'Downloading'
+  const hint = noSpace
+    ? 'Free some space, then carry on. Nothing has been lost.'
+    : waiting
+      ? 'Check that this computer is online. AIOS carries on by itself when it is back.'
+      : failed && nothingYet
+        ? 'Check that this computer is online, then carry on. Nothing has been lost.'
+        : null
   return (
-    <div className="flex flex-col gap-2.5" role={failed ? 'alert' : 'status'}>
-      <p className={cn('text-sm font-medium leading-5', failed ? 'text-deny' : 'text-ink')}>{title}</p>
+    <div className="flex flex-col gap-2.5" role={trouble ? 'alert' : 'status'}>
+      <p className={cn('text-sm font-medium leading-5', trouble ? 'text-deny' : 'text-ink')}>{title}</p>
+      {hint && <p className="text-xs leading-4.5 text-ink-soft">{hint}</p>}
       <DownloadMeter download={download} fallbackTotal={entry.size_bytes} />
       {!checking && (
         <div className="flex items-center gap-1.5">
           {failed ? (
             <Button size="sm" variant="primary" leading={<Play className="size-3.5" />} onClick={() => api.models.resume(id)}>
-              Carry on
+              {nothingYet && !noSpace ? 'Try again' : 'Carry on'}
             </Button>
           ) : paused ? (
             <Button size="sm" variant="primary" leading={<Play className="size-3.5" />} onClick={() => api.models.resume(id)}>

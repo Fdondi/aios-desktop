@@ -21,7 +21,8 @@ def test_system_status_in_one_call(client: TestClient) -> None:
     out = client.get("/system/status").json()
     assert out["backend"] == "ok" and out["database"] == "ok"
     assert out["engine"] == {"state": "no_model", "build": None, "loaded_model_id": None}
-    assert out["writer"] == {"state": "unavailable", "pending": 0}
+    # caught_up_at: when events that had to wait were all recorded; none yet on a fresh start.
+    assert out["writer"] == {"state": "unavailable", "pending": 0, "caught_up_at": None}
     assert out["company"] == {
         "enabled": False,
         "reachable": False,

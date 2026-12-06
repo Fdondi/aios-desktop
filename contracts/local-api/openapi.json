@@ -345,6 +345,17 @@
             "title": "Quantisation Method",
             "type": "string"
           },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces"
+          },
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"
@@ -1009,6 +1020,11 @@
           "received_bytes": {
             "title": "Received Bytes",
             "type": "integer"
+          },
+          "retrying": {
+            "default": false,
+            "title": "Retrying",
+            "type": "boolean"
           },
           "speed_bps": {
             "title": "Speed Bps",
@@ -6513,6 +6529,18 @@
       },
       "WriterSummary": {
         "properties": {
+          "caught_up_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caught Up At"
+          },
           "pending": {
             "title": "Pending",
             "type": "integer"

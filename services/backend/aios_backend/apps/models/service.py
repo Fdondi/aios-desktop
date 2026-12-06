@@ -74,6 +74,7 @@ def _entry_out(e: catalogue.Entry) -> CatalogueEntryOut:
         min_vram_gb=e.min_vram_gb,
         mirror_url=e.mirror_url,
         description=e.description,
+        replaces=e.replaces,
     )
 
 
@@ -577,6 +578,7 @@ def _download_out(job: Job) -> DownloadState:
         total_bytes=job.total_bytes,
         speed_bps=job.speed_bps,
         error=job.error,
+        retrying=job.retrying,
         started_at=job.started_at,
     )
 

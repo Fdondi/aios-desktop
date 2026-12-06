@@ -109,6 +109,8 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
     const message = useStore.getState().messages.find((m) => m.id === lastUserMessageId)
     if (!message || message.content !== out.text) return
     sending.current = null
+    // Sent after a dialog held it back (carried on here): the box no longer holds it.
+    setText((now) => (now === out.text ? '' : now))
     useKnowledgeUse.getState().recordSent(message.id, out.names)
   }, [lastUserMessageId, conversation.id])
 

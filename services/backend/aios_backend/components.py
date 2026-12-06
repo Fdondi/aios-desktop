@@ -5,6 +5,7 @@ evidence-writer client (F-01) updates ``evidence_writer``; until F-01 it stays `
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 
@@ -24,3 +25,6 @@ class Components:
     engine_cpu_fallback: bool = False  # the GPU build failed this session; CPU build in use
     engine_idle_unloaded: bool = False  # stopped after the idle period; next request restarts it
     evidence_writer: ComponentState = ComponentState.NOT_STARTED
+    # When events that had to wait (the writer was down, or they were left from the last run)
+    # were all recorded: "Activity recording has caught up". None until that happens.
+    evidence_caught_up_at: datetime | None = None

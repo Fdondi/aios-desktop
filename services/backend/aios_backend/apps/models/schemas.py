@@ -41,6 +41,8 @@ class CatalogueEntryOut(BaseModel):
     min_vram_gb: int
     mirror_url: str
     description: str
+    # Optional: the entry this one is a newer version of ("A newer version of your AI model is out").
+    replaces: str | None = None
 
 
 class CatalogueOut(BaseModel):
@@ -187,6 +189,8 @@ class DownloadState(BaseModel):
     total_bytes: int
     speed_bps: int
     error: str | None
+    # Optional (added in 0.9.4 design review): the connection is down and AIOS is asking again.
+    retrying: bool = False
     started_at: datetime
 
 

@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import { useStore } from '@/lib/store'
 import type { CatalogueEntry, InstalledModel } from '@/lib/types'
-import { CATALOGUE } from '@/data/catalogue'
+import { CATALOGUE, newerVersions } from '@/data/catalogue'
 
 /**
  * Updating an installed AI model to a newer version of itself.
@@ -29,8 +29,6 @@ if (typeof window !== 'undefined') {
   window.addEventListener('aios:reset', () => useUpdateJourney.setState({ stage: {} }))
 }
 
-/** Catalogue entries that are a newer version of another entry. */
-const NEWER_VERSIONS = CATALOGUE.filter((e) => !!e.replaces)
 
 export type UpdatePhase = 'offer' | 'updating' | 'ready'
 
@@ -57,7 +55,7 @@ export function useModelUpdate(): ModelUpdateState | null {
   // A plain string, so a download's progress ticks do not re-render the page.
   const downloadingIds = useStore((s) => {
     let ids = ''
-    for (const e of NEWER_VERSIONS) {
+    for (const e of newerVersions()) {
       const d = s.downloads[e.entry_id]
       if (d && d.status !== 'done') ids += `${e.entry_id},`
     }
@@ -70,7 +68,7 @@ export function useModelUpdate(): ModelUpdateState | null {
 
 function resolveUpdate(installed: InstalledModel[], newModelOut: boolean, downloadingIds: string, stage: JourneyState['stage']): ModelUpdateState | null {
   const downloading = downloadingIds.split(',')
-  for (const entry of NEWER_VERSIONS) {
+  for (const entry of newerVersions()) {
     const current = installed.find((m) => m.catalogue_entry_id === entry.replaces)
     if (!current) continue
     const newer = installed.find((m) => m.catalogue_entry_id === entry.entry_id)

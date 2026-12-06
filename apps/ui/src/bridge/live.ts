@@ -110,10 +110,10 @@ const MESSAGES: Record<string, string> = {
   file_not_readable: "That file can't be read.",
   p_zip: "That file is not a project file (it is not a valid archive).",
   p_format: "That file is not a project file this version can read.",
-  p_checksum: "The file is damaged: a checksum does not match. Nothing was added.",
-  p_reference: "The file is damaged: it refers to records it does not contain. Nothing was added.",
-  p_unlisted: "The file contains parts it does not list. Nothing was added.",
-  p_missing: "The file is missing parts it lists. Nothing was added.",
+  p_checksum: "This file is damaged or was changed after it was saved: a checksum does not match. Nothing was added.",
+  p_reference: "This file is damaged or was changed after it was saved: it refers to records it does not contain. Nothing was added.",
+  p_unlisted: "This file is damaged or was changed after it was saved: it contains parts it does not list. Nothing was added.",
+  p_missing: "This file is damaged or was changed after it was saved: it is missing parts it lists. Nothing was added.",
   writer_unavailable: "Activity recording is paused, so the copy can't be made yet. Every action is kept and waits.",
   no_backup_location: "Choose where backups go first.",
   backup_location_unavailable:
@@ -289,8 +289,34 @@ function setLive(patch: Partial<LiveFacts>): void {
   }));
 }
 
+/** The backend's last "caught up" time this window has seen; undefined before the first status. */
+let caughtUpSeen: string | null | undefined;
+/** A catch-up this recent when the window first looks was just now (AIOS was started again). */
+const CAUGHT_UP_FRESH_MS = 2 * 60_000;
+
+/** Events that waited for activity recording are all recorded now: say so once (design:
+ *  "Activity recording has caught up"). The backend says when; this works after a pause while
+ *  AIOS runs and after a restart, and says nothing on an ordinary start. */
+function noteCaughtUp(at: string | null | undefined, now = Date.now()): void {
+  const first = caughtUpSeen === undefined;
+  const seen = caughtUpSeen;
+  caughtUpSeen = at ?? null;
+  if (!at || at === seen || (first && now - Date.parse(at) > CAUGHT_UP_FRESH_MS)) return;
+  useStore.getState().toast({
+    kind: "success",
+    title: "Activity recording has caught up",
+    description: "Everything that happened while it was paused is now in the record.",
+  });
+}
+
+/** Tests: start as a window that has not seen a status yet. */
+export function resetCaughtUpForTests(): void {
+  caughtUpSeen = undefined;
+}
+
 /** Company server and the writer as the backend reports them (Settings, project header, message box). */
 export function applySystemStatus(status: LiveSystemStatus): void {
+  noteCaughtUp(status.writer.caught_up_at);
   useStore.setState((s) => ({
     health: {
       ...s.health,
@@ -425,7 +451,13 @@ export async function refreshSettings(): Promise<void> {
   try {
     const catalogue = await bridge().models.catalogue();
     bundledCatalogue = catalogue.version;
-    setCatalogue(catalogue.entries.map((e) => ({ ...e, deviation_approval: e.deviation_approval ?? undefined })));
+    setCatalogue(
+      catalogue.entries.map((e) => ({
+        ...e,
+        deviation_approval: e.deviation_approval ?? undefined,
+        replaces: e.replaces ?? undefined,
+      })),
+    );
   } catch {
     // The list and version shown stay as they are; the settings themselves still load.
   }
@@ -439,6 +471,17 @@ export async function refreshSystem(): Promise<void> {
   const [status, info] = await Promise.all([bridge().system.status(), bridge().system.info()]);
   applySystemStatus(status);
   setLive({ licences: info.licences });
+}
+
+/** GET /system/status only (writer and company server), for the poll. A failed read says nothing. */
+export async function refreshSystemStatusQuietly(): Promise<void> {
+  const newest = ticket("system-status");
+  try {
+    const status = await bridge().system.status();
+    if (newest()) applySystemStatus(status);
+  } catch {
+    // The next poll tries again.
+  }
 }
 
 /** The stream exists once the store has been created; before that there is nothing to load. */
@@ -656,6 +699,7 @@ export async function refreshHealth(): Promise<void> {
   const h = await bridge().system.health();
   if (!newest()) return;
   setLive({ databaseLocked: h.database === "locked" });
+  const fellBack = h.engine_cpu_fallback && useStore.getState().fallbackNotice === null;
   useStore.setState((s) => ({
     health: toEngineHealth(h, {
       health: s.health,
@@ -667,6 +711,16 @@ export async function refreshHealth(): Promise<void> {
       ? { fallbackNotice: { at: new Date().toISOString(), dismissed: false } }
       : {}),
   }));
+  // Once per session, wherever the person is (design: "Graphics card crash").
+  if (fellBack) {
+    useStore.getState().toast({
+      kind: "caution",
+      title: "AIOS switched to a slower, more reliable mode",
+      description:
+        "Your graphics card stopped responding, so AIOS is using your processor. Answers are slower until you restart AIOS.",
+      action: { label: "Open Compatibility mode", href: "/settings/computer" },
+    });
+  }
 }
 
 /** For callers where the engine state is a bonus: a failed read never fails what they did. */
@@ -678,7 +732,12 @@ let healthPoll: ReturnType<typeof setInterval> | undefined;
 /** Keep the engine state current on every screen. A missed poll is not an error worth a toast. */
 export function startHealthPoll(): void {
   if (healthPoll !== undefined) return;
-  healthPoll = setInterval(() => void refreshHealthQuietly(), HEALTH_POLL_MS);
+  healthPoll = setInterval(() => {
+    void refreshHealthQuietly();
+    // Activity recording paused or caught up, and whether the company server answers: the
+    // notices on Home, in the menu and in a conversation follow without a click (F-05, M-09).
+    if (useStore.getState().ui.firstRunComplete) void refreshSystemStatusQuietly();
+  }, HEALTH_POLL_MS);
 }
 
 /* ------------------------------------------------------------------ model downloads */
@@ -691,16 +750,45 @@ const RUNNING = new Set(["queued", "downloading", "verifying"]);
 export async function refreshDownloads(): Promise<void> {
   const list = await bridge().models.downloads();
   const finished = list.some((d) => d.status === "done");
+  // Downloads this session saw running that are now installed: say so once (design: "… is installed").
+  const watched = useStore.getState().downloads;
+  const justInstalled = list.filter((d) => d.status === "done" && watched[d.entry_id] && watched[d.entry_id]!.status !== "done");
   useStore.setState({
     downloads: Object.fromEntries(
       list
         .filter((d) => d.status !== "done")
-        .map((d) => [d.entry_id, { ...d, error: d.error ? messageFor(new Error(d.error)) : undefined }]),
+        .map((d) => [
+          d.entry_id,
+          {
+            ...d,
+            error: d.error ? messageFor(new Error(d.error)) : undefined,
+            error_kind: d.status === "failed" ? downloadErrorKind(d.error) : undefined,
+            retrying: d.status === "downloading" && d.retrying === true,
+          },
+        ]),
     ),
   });
   if (finished) await Promise.all([refreshModels(), refreshSettings(), refreshEvents().catch(() => undefined)]);
+  if (useStore.getState().ui.firstRunComplete) {
+    for (const d of justInstalled) {
+      const model = useStore.getState().installedModels.find((m) => m.id === d.entry_id);
+      useStore.getState().toast({
+        kind: "success",
+        title: `${model?.name ?? "The AI model"} is installed`,
+        description: "Checked: genuine, unmodified file.",
+      });
+    }
+  }
   if (list.some((d) => RUNNING.has(d.status))) watchDownloads();
   else stopWatchingDownloads();
+}
+
+/** What went wrong with a failed download, as the screens tell it: a file that did not pass its check
+ * was removed and starts again from zero; a full disk needs space; anything else is the connection. */
+export function downloadErrorKind(code: string | null | undefined): "connection" | "damaged" | "no_space" {
+  if (code === "digest_mismatch" || code === "size_mismatch") return "damaged";
+  if (code === "not_enough_disk") return "no_space";
+  return "connection";
 }
 
 /** Poll once a second while a download runs; it stops by itself when none does. */
@@ -748,6 +836,15 @@ export async function change<T>(
   }
 }
 
+/** How an update chosen before this start went: "AIOS is now version …" or "The update did not
+ * complete" on Home and in Settings (M-18). A failed read says nothing. */
+export async function refreshUpdateOutcome(): Promise<void> {
+  const outcome = await bridge()
+    .settings.updateOutcome()
+    .catch(() => null);
+  if (outcome) useStore.setState({ updateNotice: outcome });
+}
+
 /** Load everything before the first render, so the start-up gate sees the real state. Desktop app: from the
  * backend. Plain browser: from the simulated backend in `./sim` (sample data). */
 export async function hydrate(): Promise<void> {
@@ -759,6 +856,7 @@ export async function hydrate(): Promise<void> {
     if (status.first_run_complete) await refreshWorkspace();
     else await refreshModels(true); // setup shows this computer's hardware and installed models
     await refreshDownloads().catch(() => undefined); // a download that ran before a restart
+    await refreshUpdateOutcome();
     startHealthPoll();
   } catch (err) {
     reportFailure(err, "Could not reach the AIOS backend");
@@ -767,6 +865,19 @@ export async function hydrate(): Promise<void> {
 
 /* ------------------------------------------------------------------ live answers */
 export const ANSWER_POLL_MS = 250;
+
+/** More than 8 messages, or about 7,000 characters, before the answer: reading them takes a
+ * moment on the processor. Only said when the engine runs on the processor (design 0.9.4). */
+export function longHistory(
+  s: { messages: Message[]; health: Health; settings: { safe_mode_cpu: boolean } },
+  conversationId: string,
+): boolean {
+  const onProcessor = s.health.engine_build === "cpu" || s.settings.safe_mode_cpu;
+  if (!onProcessor) return false;
+  const history = s.messages.filter((m) => m.conversation_id === conversationId && m.status !== "streaming");
+  const chars = history.reduce((n, m) => n + m.content.length, 0);
+  return history.length > 8 || chars > 7000;
+}
 
 /**
  * Show an answer while it is written (GET /conversations/{id}/generation reports the text so far).
@@ -806,9 +917,13 @@ export function watchAnswer(conversationId: string, question: string | null): ()
       const text = g.text ?? "";
       useStore.setState((s) => {
         const existing = s.messages.find((m) => m.id === messageId);
+        // Before the first word of a long conversation on the processor (a slow computer, or
+        // Compatibility mode): "Reading the conversation so far" (design 0.9.4, checklist 17).
+        const preparing = phase === "preparing" && !text && provider === "local" && longHistory(s, conversationId);
         const streaming: Message = existing
-          ? { ...existing, content: text || existing.content, status: "streaming" }
+          ? { ...existing, content: text || existing.content, status: "streaming", preparing }
           : {
+              preparing,
               id: messageId,
               conversation_id: conversationId,
               role: "assistant",

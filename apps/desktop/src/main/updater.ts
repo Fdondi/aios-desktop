@@ -1,4 +1,6 @@
 // electron-updater is CommonJS; named ESM imports fail at runtime, so take the default export.
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { app } from "electron";
 import updater from "electron-updater";
 import type { BackendHandle } from "./backend/spawn.js";
@@ -44,6 +46,7 @@ interface UpdaterOptions {
   autoDownload: boolean;
   allowDowngrade: boolean;
   allowPrerelease: boolean;
+  autoInstallOnAppQuit: boolean;
 }
 
 /** The installer's Authenticode signature is checked by electron-updater against publisherName
@@ -53,6 +56,61 @@ export function configureUpdater(target: UpdaterOptions, packaged: boolean): voi
   target.autoDownload = packaged;
   target.allowDowngrade = false;
   target.allowPrerelease = false;
+  // Installed only after the person pressed "Install when I close AIOS" (design 0.9.4).
+  target.autoInstallOnAppQuit = false;
+}
+
+/* ------------------------------------------------------------------ install when AIOS closes */
+/** The update the person chose to install, kept so the next start can say how it went. Holds two
+ * version numbers and nothing else. */
+interface Pending {
+  version: string;
+  from: string;
+}
+
+const pendingFile = () => join(app.getPath("userData"), "update-pending.json");
+
+function readPending(): Pending | null {
+  try {
+    const raw = JSON.parse(readFileSync(pendingFile(), "utf8")) as Partial<Pending>;
+    return typeof raw.version === "string" && typeof raw.from === "string"
+      ? { version: raw.version, from: raw.from }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export type UpdateOutcome = { kind: "installed" | "failed"; version: string } | null;
+
+/** What happened to an update chosen before this start: installed (this is the new version), or
+ * failed (still the old one; the installer leaves the data folder as it was). */
+export function outcomeFor(pending: Pending | null, current: string): UpdateOutcome {
+  if (!pending) return null;
+  if (!isNewer(pending.version, current)) return { kind: "installed", version: current };
+  return { kind: "failed", version: pending.version };
+}
+
+let outcome: UpdateOutcome | undefined;
+
+/** Read once per start, so every screen that asks gets the same answer. A failed update is tried
+ * again when AIOS next closes ("AIOS will try again next time it starts"). */
+export function takeUpdateOutcome(): UpdateOutcome {
+  if (outcome !== undefined) return outcome;
+  const pending = readPending();
+  outcome = outcomeFor(pending, app.getVersion());
+  if (outcome?.kind === "installed") rmSync(pendingFile(), { force: true });
+  if (outcome?.kind === "failed" && app.isPackaged) autoUpdater().autoInstallOnAppQuit = true;
+  return outcome;
+}
+
+/** "Install when I close AIOS": the signed update downloads (if it has not yet) and installs when
+ * AIOS closes. False when there is nothing to install (a development build has no feed). */
+export function installOnClose(version: string): boolean {
+  if (!app.isPackaged || !isNewer(version, app.getVersion())) return false;
+  writeFileSync(pendingFile(), JSON.stringify({ version, from: app.getVersion() } satisfies Pending), "utf8");
+  autoUpdater().autoInstallOnAppQuit = true;
+  return true;
 }
 
 /** Ask the signed update feed. Only the installed app has a feed; dev builds find nothing. */
