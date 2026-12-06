@@ -8,6 +8,8 @@ here a fake reader stands in, and the parser of Windows' answer is tested on its
 """
 
 import json
+import os
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -43,7 +45,7 @@ from aios_common.platforms.network import (
     place_of,
     scope_of,
 )
-from aios_common.platforms.windows_network import parse
+from aios_common.platforms.windows_network import parse, run_powershell
 from db.session import Database
 
 NOW = datetime(2026, 12, 4, 9, 40, tzinfo=UTC)
@@ -207,6 +209,20 @@ def test_places_and_scopes() -> None:
     assert scope_of("127.0.0.1") == "this_computer" and scope_of("::1") == "this_computer"
     assert scope_of("0.0.0.0") == "network" and scope_of("::") == "network"  # noqa: S104
     assert scope_of("192.168.1.20") == "network"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs Windows PowerShell")
+def test_the_windows_script_reads_publishers_firewall_and_shares() -> None:
+    """The real script on the CI runner: every path sent comes back with its publisher."""
+    system32 = Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32"
+    paths = [str(system32 / "notepad.exe"), str(system32 / "svchost.exe")]
+    raw, _ = run_powershell(json.dumps(paths), threading.Event())
+    assert raw is not None
+    extras = parse(raw)
+    assert set(extras.publishers) == set(paths)
+    assert all(p.status == "named" and p.name for p in extras.publishers.values())
+    assert extras.firewall is not None
+    assert extras.shares is not None
 
 
 def test_the_model_gets_the_facts_as_data_without_keys() -> None:

@@ -79,7 +79,11 @@ function Sid($name) {
 }
 $out = [ordered]@{}
 $paths = @()
-try { $paths = @([Console]::In.ReadToEnd() | ConvertFrom-Json) } catch {}
+# Windows PowerShell's ConvertFrom-Json writes a JSON list as one object: piping it on unrolls it.
+try {
+  $parsed = [Console]::In.ReadToEnd() | ConvertFrom-Json
+  $paths = @($parsed | ForEach-Object { [string]$_ })
+} catch {}
 $out.signatures = @(foreach ($p in $paths) {
   try {
     $s = Get-AuthenticodeSignature -LiteralPath $p

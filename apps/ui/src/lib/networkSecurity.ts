@@ -156,6 +156,11 @@ export const networkActions = {
   },
 }
 
+/** An explanation is being written: it holds the AI model, so chat waits for it (and it for chat). */
+export function useExplaining(): boolean {
+  return useNetwork((s) => Object.values(s.explanations).some((e) => e.status === 'writing'))
+}
+
 /** Whether the person has the skill, and whether it is switched on. */
 export function useNetworkSkill(): { added: boolean; on: boolean } {
   const skill = useExtras((s) => s.installedSkills.find((x) => x.id === NETWORK_SKILL_ID))

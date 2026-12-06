@@ -4,7 +4,7 @@ import { ArrowRight, ArrowUp, ChevronRight, DatabaseBackup, FilePlus2, Lock } fr
 import { api } from '@/lib/api'
 import { useStore } from '@/lib/store'
 import { knowledgeTotals, useExtras } from '@/lib/extras'
-import { useNetwork, useNetworkSkill } from '@/lib/networkSecurity'
+import { useExplaining, useNetwork, useNetworkSkill } from '@/lib/networkSecurity'
 import { networkSummary } from '@/features/network-security/words'
 import { cn } from '@/lib/cn'
 import { relativeTime } from '@/lib/format'
@@ -49,6 +49,7 @@ export function HomeView() {
   const benchmark = useStore((s) => s.hardware.benchmark)
   const updateNotice = useStore((s) => s.updateNotice)
   const answering = useStore((s) => !!s.generation)
+  const explaining = useExplaining()
   const knowledge = useExtras((s) => s.knowledge)
   const installedSkills = useExtras((s) => s.installedSkills)
   const linked = useExtras((s) => s.linkedResources)
@@ -183,7 +184,8 @@ export function HomeView() {
           <section className="flex flex-col gap-4" aria-label="Start something">
             <QuickAsk
               disabled={!hasModel}
-              busy={answering}
+              busy={answering || explaining}
+              busyWords={answering ? 'Another conversation is still being answered' : 'AIOS is explaining a Network security finding'}
               modelLabel={hasModel ? modelLabelById(settings.default_model_id, installed) : null}
               onAsk={async (text) => {
                 const project = await workProject()
@@ -299,7 +301,7 @@ export function HomeView() {
  * The shortest path to a first answer: type, press Enter, and the
  * conversation opens with the answer already arriving.
  */
-function QuickAsk({ disabled, busy, modelLabel, onAsk }: { disabled: boolean; busy: boolean; modelLabel: string | null; onAsk: (text: string) => void }) {
+function QuickAsk({ disabled, busy, busyWords, modelLabel, onAsk }: { disabled: boolean; busy: boolean; busyWords: string; modelLabel: string | null; onAsk: (text: string) => void }) {
   const [text, setText] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
   const clean = text.trim()
@@ -364,7 +366,7 @@ function QuickAsk({ disabled, busy, modelLabel, onAsk }: { disabled: boolean; bu
               </p>
               <div className="flex shrink-0 items-center gap-1.5">
                 <MicButton round onClick={dictation.start} disabled={disabled} />
-                <Tooltip content={busy ? 'Another conversation is still being answered' : 'Send (Enter)'}>
+                <Tooltip content={busy ? busyWords : 'Send (Enter)'}>
                   <span>
                     <button
                       type="button"
