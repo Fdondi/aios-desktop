@@ -11,7 +11,8 @@ it found. The prototype simulates everything; its handover lists the open points
 **Decision.**
 - **Reading, behind the platform layer.** `aios_common.platforms.network` reads TCP connections and
   listening ports with psutil (no administrator rights). `windows_network` adds, in one Windows
-  PowerShell run per check, the publisher of each program (`Get-AuthenticodeSignature`), Windows
+  PowerShell run per check, the publisher of each program (`Get-AuthenticodeSignature`; for a
+  Microsoft Store app's file that is not signed itself, its signed package's, `Get-AppxPackage`), Windows
   Firewall per kind of network as in force (`Get-NetFirewallProfile`, active store), other makers'
   firewalls that Windows Security reports as on, and shared folders with who can open the share and
   the files. Program paths go to PowerShell on its input, never in the command. Accounts are matched

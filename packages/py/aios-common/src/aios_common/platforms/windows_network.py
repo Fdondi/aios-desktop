@@ -3,7 +3,8 @@
 One Windows PowerShell run per check reads, all at once:
 
 * who published each program that has a connection or listens (``Get-AuthenticodeSignature``,
-  which also checks the signatures of Windows' own catalog-signed files);
+  which also checks the signatures of Windows' own catalog-signed files; a Microsoft Store app's
+  file that is not signed itself takes the publisher of its signed package, ``Get-AppxPackage``);
 * Windows Firewall for each kind of network, as it is in force (``Get-NetFirewallProfile``,
   the active store, so a company's policy counts), and firewalls of other makers that Windows
   Security reports as on (``root/SecurityCenter2``): with one of those, Windows Firewall is off
@@ -84,15 +85,39 @@ try {
   $parsed = [Console]::In.ReadToEnd() | ConvertFrom-Json
   $paths = @($parsed | ForEach-Object { [string]$_ })
 } catch {}
+# A Microsoft Store app's files are signed as one package, not one by one, and Windows checks the
+# package's signature when it installs it. A file that is not signed itself but sits in an
+# installed, signed package takes the package's publisher. Read once, only when needed.
+$store = @{ read = $false; packages = @() }
+function Package($p) {
+  if (-not $store.read) {
+    $store.read = $true
+    try { $store.packages = @(Get-AppxPackage | Where-Object {
+      $_.InstallLocation -and [string]$_.SignatureKind -ne 'None' }) } catch {}
+  }
+  foreach ($k in $store.packages) {
+    $root = ([string]$k.InstallLocation).TrimEnd('\') + '\'
+    if ($p.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { return $k }
+  }
+  return $null
+}
 $out.signatures = @(foreach ($p in $paths) {
   try {
     $s = Get-AuthenticodeSignature -LiteralPath $p
+    $status = [string]$s.Status
     $signer = $null
     if ($s.SignerCertificate) {
       try { $signer = $s.SignerCertificate.GetNameInfo(
         [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) } catch {}
     }
-    [ordered]@{ path = $p; status = [string]$s.Status; signer = $signer }
+    if ($status -eq 'NotSigned') {
+      $k = Package $p
+      if ($k -and [string]$k.Publisher -match '(?:^|,)\s*CN=("[^"]+"|[^,]+)') {
+        $status = 'Valid'
+        $signer = $matches[1].Trim().Trim('"')
+      }
+    }
+    [ordered]@{ path = $p; status = $status; signer = $signer }
   } catch { [ordered]@{ path = $p; status = 'Error'; signer = $null } }
 })
 try {
