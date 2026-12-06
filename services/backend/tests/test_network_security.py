@@ -220,7 +220,7 @@ def test_the_windows_script_reads_publishers_firewall_and_shares() -> None:
     assert raw is not None
     extras = parse(raw)
     assert set(extras.publishers) == set(paths)
-    assert all(p.status == "named" and p.name for p in extras.publishers.values())
+    assert all(p.status == "named" and p.name for p in extras.publishers.values()), raw
     assert extras.firewall is not None
     assert extras.shares is not None
 

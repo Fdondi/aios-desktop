@@ -165,6 +165,13 @@ def _powershell() -> Path:
     return Path(root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
 
 
+def _environment() -> dict[str, str]:
+    """This environment without PSModulePath: one inherited from PowerShell 7 (AIOS started from
+    its terminal, or a CI runner) points Windows PowerShell at modules it cannot load, such as
+    PowerShell 7's own Get-AuthenticodeSignature. Without it, Windows PowerShell uses its own."""
+    return {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+
+
 def run_powershell(stdin: str, stop: threading.Event) -> tuple[dict[str, Any] | None, Reason]:
     """The script's answer, or None and why not. Ended at once when ``stop`` is set."""
     encoded = base64.b64encode(SCRIPT.encode("utf-16-le")).decode("ascii")
@@ -183,6 +190,7 @@ def run_powershell(stdin: str, stop: threading.Event) -> tuple[dict[str, Any] | 
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            env=_environment(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except OSError:
