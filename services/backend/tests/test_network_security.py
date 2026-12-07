@@ -518,6 +518,76 @@ def test_explain_a_finding_with_the_local_model(
     }
 
 
+def endless(*_: object) -> Iterator[str]:
+    """An explanation that keeps writing until it is stopped."""
+    for _ in range(5000):
+        time.sleep(0.01)
+        yield "word "
+
+
+@pytest.mark.parametrize("how", ["removed", "switched_off"])
+def test_removing_or_switching_off_stops_an_explanation_and_frees_the_model(
+    app_client: TestClient, reader: FakeReader, answers: FakeAnswers, how: str
+) -> None:
+    answers.answer = endless  # type: ignore[method-assign]
+    reader.reading = reading(shares=(CLIENTS,))
+    app_client.post("/skills/network-security")
+    fid = settled(app_client, lambda s: bool(s["findings"]))["findings"][0]["id"]
+    app_client.post(f"/network-security/findings/{fid}/explain")
+    settled(app_client, lambda s: bool(s["explaining"] and s["explaining"]["text"]))
+    generations = app_client.app.state.generations  # type: ignore[attr-defined]
+    assert generations.busy()  # chat waits for it
+    if how == "removed":
+        app_client.delete("/skills/network-security")
+    else:
+        app_client.put("/skills/network-security/enabled", json={"enabled": False})
+    deadline = time.monotonic() + 5
+    while generations.busy():  # the loop notices within a second, without the screen asking
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    state = app_client.get("/network-security").json()
+    assert state["explaining"] is None and state["explanations"] == []
+    if how == "switched_off":
+        assert app_client.post(f"/network-security/findings/{fid}/explain").json() == {
+            "error": "skill_off"
+        }
+    else:
+        assert app_client.post(f"/network-security/findings/{fid}/explain").json() == {
+            "error": "skill_not_added"
+        }
+
+
+def test_a_model_that_cannot_start_frees_the_lock(
+    app_client: TestClient, reader: FakeReader, answers: FakeAnswers
+) -> None:
+    def broken(*_: object) -> Iterator[str]:
+        raise ConnectionError("engine down")
+
+    answers.answer = broken  # type: ignore[method-assign]
+    reader.reading = reading(shares=(CLIENTS,))
+    app_client.post("/skills/network-security")
+    fid = settled(app_client, lambda s: bool(s["findings"]))["findings"][0]["id"]
+    app_client.post(f"/network-security/findings/{fid}/explain")
+    state = settled(app_client)
+    assert state["explanations"] == []
+    assert not app_client.app.state.generations.busy()  # type: ignore[attr-defined]
+
+
+def test_check_again_during_a_scheduled_check_gets_its_result(
+    app_client: TestClient, reader: FakeReader
+) -> None:
+    reader.reading = reading(firewall=replace(ON, profiles=(FirewallProfile("public", False),)))
+    app_client.post("/skills/network-security")
+    fid = settled(app_client, lambda s: bool(s["findings"]))["findings"][0]["id"]
+    reader.hold = threading.Event()
+    app_client.post("/network-security/check", json={})  # stands for the 15-minute check
+    settled(app_client, lambda s: s["running"] is not None)
+    app_client.post("/network-security/check", json={"finding_id": fid})
+    reader.hold.set()
+    state = settled(app_client, lambda s: s["recheck"] is not None)
+    assert state["recheck"]["finding_id"] == fid and state["recheck"]["result"] == "still"
+
+
 def test_kept_data_older_than_fourteen_days_is_deleted(
     app_client: TestClient, reader: FakeReader
 ) -> None:

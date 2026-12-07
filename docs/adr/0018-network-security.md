@@ -43,8 +43,9 @@ it found. The prototype simulates everything; its handover lists the open points
   their own) and `skill_findings_deleted`, with the skill's id and version: never a finding or a
   count (NS3).
 - **Checks** run every 15 minutes while the skill is added and on, at once when it is switched on
-  (NS17), and "Check again" runs a whole check (NS16). Switching off or removing stops a check under
-  way within a second; nothing it read is kept.
+  (NS17), and "Check again" runs a whole check (NS16). Switching off or removing stops a check or
+  an explanation under way within a second; nothing it read or wrote is kept. Explaining needs the
+  skill added and on.
 
 **Consequences.**
 - No administrator rights and no prompt: who can open a share is usually "Could not check".

@@ -164,7 +164,9 @@ class NetworkChecks:
                 self.step()
             except Exception as exc:  # chats.db locked or the file unreadable: next tick
                 log_event(log, "network_step_failed", error_code=type(exc).__name__)
-            self._wake.wait(WATCH_S if self._running else self._tick_s)
+            # While a check or an explanation runs, look often: removing or switching off stops it.
+            busy = self._running is not None or self._explaining is not None
+            self._wake.wait(WATCH_S if busy else self._tick_s)
             self._wake.clear()
 
     def _skill(self) -> tuple[bool, bool]:
@@ -190,12 +192,14 @@ class NetworkChecks:
         self._added, self._on = added, on
         if not added:
             self._stop_check()
+            self._stop_explaining()
             if self._store.path.exists():
                 self._store.delete()  # removed: everything kept goes (NS2)
             self._kept = Kept()
             self._recheck = None
         elif not on:
             self._stop_check()
+            self._stop_explaining()
 
     def _due(self, kept: Kept, now: datetime) -> bool:
         times = [t for t in (kept.snapshot and kept.snapshot.checked_at, kept.failed_at) if t]
@@ -235,6 +239,13 @@ class NetworkChecks:
         self._running = None
         self._run += 1
 
+    def _stop_explaining(self) -> None:
+        """Stop an explanation being written: it frees the AI model, and nothing it wrote is kept."""
+        current = self._generations.current()
+        if current is not None and current.conversation_id == GENERATION_ID:
+            current.cancel.set()
+        self._explaining = None
+
     def _begin(self, finding_id: str | None) -> None:
         self._run += 1
         run = self._run
@@ -265,6 +276,8 @@ class NetworkChecks:
         with self._lock:
             if run != self._run or stop.is_set():
                 return  # switched off, removed or deleted meanwhile: nothing is kept
+            if self._running is not None:  # "Check again" pressed while this check ran
+                finding_id = self._running.finding_id
             self._running = None
             self._stop = None
             kept = self._load()
@@ -348,17 +361,20 @@ class NetworkChecks:
         """Delete every finding and explanation now; the next check starts from nothing."""
         with self._lock:
             self._stop_check()
-            current = self._generations.current()
-            if current is not None and current.conversation_id == GENERATION_ID:
-                current.cancel.set()
+            self._stop_explaining()
             self._store.delete()
             self._kept = Kept()
             self._recheck = None
-            self._explaining = None
 
     # ---- explanations ----------------------------------------------------------------------
     def explain(self, finding_id: str) -> NetworkStateOut:
+        added, on = self._skill()
         with self._lock:
+            self._follow(added, on)
+            if not added:
+                raise AppError("skill_not_added", 409)
+            if not on:
+                raise AppError("skill_off", 409)
             finding = next((f for f in self._load().findings if f.id == finding_id), None)
             if finding is None:
                 raise not_found("finding")
@@ -378,8 +394,10 @@ class NetworkChecks:
 
         def work() -> None:
             text = ""
-            stream = answers.answer("local", info.model_id, messages)
+            stream = None
             try:
+                # Inside the try: if the model cannot start, the lock is still let go.
+                stream = answers.answer("local", info.model_id, messages)
                 for chunk in stream:
                     if generation.cancel.is_set():
                         break

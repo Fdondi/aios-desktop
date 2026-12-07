@@ -372,7 +372,7 @@ SIM_SKILLS.push({
   uses: [
     "The programs on this computer that are connected to the internet or your network (name, publisher, folder, address and port)",
     "The programs that are waiting for connections, and on which port",
-    "Whether Windows Firewall is on or off",
+    "Whether the firewall is on or off",
     "Shared folders and who can open them",
   ],
   example: "A program that names no publisher, updater.exe, connected to the internet since the last check.",

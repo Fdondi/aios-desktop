@@ -127,14 +127,17 @@ export function watchNetwork(): () => void {
   }
 }
 
-async function call(title: string, run: () => Promise<Live | void>): Promise<void> {
+/** True if the backend did it; otherwise a toast says it was not done. */
+async function call(title: string, run: () => Promise<Live | void>): Promise<boolean> {
   try {
     const live = await run()
     if (live) apply(live)
     else await refreshNetwork()
+    return true
   } catch {
     useStore.getState().toast({ kind: 'caution', title, description: 'Nothing on this computer was changed. Try again.' })
     await refreshNetwork()
+    return false
   }
 }
 
@@ -144,8 +147,9 @@ export const networkActions = {
   checkAgain: (findingId: string) => call('Could not start a check', () => bridge().networkSecurity.check(findingId)),
   explain: (findingId: string) => call('Could not explain this finding', () => bridge().networkSecurity.explain(findingId)),
   deleteFindings: async () => {
-    await call('Findings not deleted', () => bridge().networkSecurity.deleteFindings())
-    useNetwork.setState({ deleted: true, explanations: {}, rechecks: {} })
+    if (await call('Findings not deleted', () => bridge().networkSecurity.deleteFindings())) {
+      useNetwork.setState({ deleted: true, explanations: {}, rechecks: {} })
+    }
   },
   markSeen: () => {
     if (!useNetwork.getState().unseen) return
