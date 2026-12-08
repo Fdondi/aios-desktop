@@ -147,9 +147,9 @@ def findings(
         for share in snapshot.shares:
             # Each rule has its own subject, so a finding never comes back under the other rule.
             name = share.name.lower()
-            new = f"share_new:{name}"
-            if (had is not None and name not in had) or finding_id(new) in kept:
-                add(new, "share_new", "new", share=share)  # still new until it is gone
+            shared_since = f"share_new:{name}"
+            if (had is not None and name not in had) or finding_id(shared_since) in kept:
+                add(shared_since, "share_new", "new", share=share)  # still new until it is gone
             elif share.share_access is None or share.file_access is None:
                 add(f"share_unchecked:{name}", "share_unchecked", "unchecked", share=share)
 

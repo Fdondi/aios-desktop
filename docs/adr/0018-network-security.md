@@ -59,10 +59,6 @@ it found. The prototype simulates everything; its handover lists the open points
   real computer shows, such as Store apps and changed firewall or shares, is tested on a Windows VM.
 - The script is passed as `-EncodedCommand` with `-ExecutionPolicy Bypass`, which endpoint
   security tools may flag. Shipping it as a signed `.ps1` with the signed build would avoid that.
-- To confirm with the product owner: the rules above (including firewall off flagged for all three
-  kinds of network, also one the computer is not using), explanations without an evidence event,
-  and the card's example (changed to what version 1 can say: no "address AIOS has not seen
-  before").
 
 **Where.** `packages/py/aios-common/src/aios_common/platforms/network.py`, `windows_network.py`;
 `services/backend/aios_backend/apps/network_security/`; `apps/ui/src/features/network-security/`,
