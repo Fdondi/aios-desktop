@@ -38,7 +38,7 @@ from aios_backend.apps.network_security.schemas import (
     SnapshotOut,
 )
 from aios_backend.errors import AppError, not_found
-from aios_backend.runtime import Busy, Generations
+from aios_backend.runtime import Busy, Generation, Generations
 from aios_common.logging import get_logger, log_event
 from aios_common.platforms.network import PARTS, NetworkReader, Part, Reading, Stopped
 from db.session import Database
@@ -135,6 +135,9 @@ class NetworkChecks:
         self._stop: threading.Event | None = None
         self._recheck: RecheckOut | None = None
         self._explaining: ExplainingOut | None = None
+        # The explanation ``_explaining`` belongs to. A stopped one may still be waiting for the
+        # model's first word while the next one runs: it must not touch the next one's state.
+        self._explaining_gen: Generation | None = None
         self._wake = threading.Event()
         self._closed = threading.Event()
         self._thread: threading.Thread | None = None
@@ -248,6 +251,7 @@ class NetworkChecks:
             current.cancel.set()
             self._generations.end(current)
         self._explaining = None
+        self._explaining_gen = None
 
     def _begin(self, finding_id: str | None) -> None:
         self._run += 1
@@ -276,6 +280,16 @@ class NetworkChecks:
             return
         except Exception as exc:
             log_event(log, "network_check_failed", error_code=type(exc).__name__)
+        try:
+            self._keep(run, stop, finding_id, reading)
+        except (
+            Exception
+        ) as exc:  # the file or its key could not be written: the next check tries again
+            log_event(log, "network_check_failed", error_code=type(exc).__name__)
+
+    def _keep(
+        self, run: int, stop: threading.Event, finding_id: str | None, reading: Reading | None
+    ) -> None:
         with self._lock:
             if run != self._run or stop.is_set():
                 return  # switched off, removed or deleted meanwhile: nothing is kept
@@ -351,6 +365,7 @@ class NetworkChecks:
                 self._begin(finding_id)
             elif finding_id is not None:  # a check is under way: its result answers this one
                 self._running = self._running.model_copy(update={"finding_id": finding_id})
+                self._recheck = None
         return self.state()
 
     def mark_seen(self) -> None:
@@ -390,6 +405,7 @@ class NetworkChecks:
             except Busy as exc:
                 raise AppError("busy", 409) from exc
             self._explaining = ExplainingOut(finding_id=finding_id, text="")
+            self._explaining_gen = generation
         messages = [
             {"role": "system", "content": EXPLAIN_PROMPT},
             {"role": "user", "content": facts(finding)},
@@ -406,7 +422,7 @@ class NetworkChecks:
                         break
                     text = (text + chunk)[:EXPLANATION_CHARS]
                     with self._lock:
-                        if self._explaining is not None:
+                        if self._explaining_gen is generation:
                             self._explaining = ExplainingOut(finding_id=finding_id, text=text)
             except Exception as exc:
                 log_event(log, "network_explain_failed", error_code=type(exc).__name__)
@@ -417,7 +433,9 @@ class NetworkChecks:
                     close()  # left to the garbage collector, the engine would keep writing
                 self._generations.end(generation)
                 with self._lock:
-                    self._explaining = None
+                    if self._explaining_gen is generation:
+                        self._explaining = None
+                        self._explaining_gen = None
                     kept = self._load()
                     if text.strip() and not generation.cancel.is_set():
                         if any(f.id == finding_id for f in kept.findings):

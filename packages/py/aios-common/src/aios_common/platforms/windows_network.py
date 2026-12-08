@@ -90,8 +90,11 @@ try {
 # publisher only for a package from the Store or Windows, in the folders Windows keeps them in,
 # which a standard user cannot write to. Read once, only when needed.
 $store = @{ read = $false; packages = @() }
-$kept = @((Join-Path $env:ProgramFiles 'WindowsApps'), (Join-Path $env:SystemRoot 'SystemApps')) |
-  ForEach-Object { $_.TrimEnd('\') + '\' }
+$kept = @()
+try {
+  $kept = @((Join-Path $env:ProgramFiles 'WindowsApps'), (Join-Path $env:SystemRoot 'SystemApps') |
+    ForEach-Object { $_.TrimEnd('\') + '\' })
+} catch {}
 function Under($p, $root) { $p.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) }
 function Package($p) {
   if (-not $store.read) {

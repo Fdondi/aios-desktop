@@ -576,6 +576,40 @@ def test_removing_or_switching_off_stops_an_explanation_and_frees_the_model(
         }
 
 
+def test_a_stopped_explanation_still_waiting_leaves_the_next_one_alone(
+    app_client: TestClient, reader: FakeReader, answers: FakeAnswers
+) -> None:
+    """Removed before its first word, re-added, explained again: when the first explanation's
+    word finally comes, it ends quietly and the second one is still shown as being written."""
+    first_word = threading.Event()
+    calls = 0
+
+    def answer(*_: object) -> Iterator[str]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            first_word.wait(5)  # the model still loading
+        yield from endless()
+
+    answers.answer = answer  # type: ignore[method-assign]
+    reader.reading = reading(shares=(CLIENTS,))
+    app_client.post("/skills/network-security")
+    fid = settled(app_client, lambda s: bool(s["findings"]))["findings"][0]["id"]
+    app_client.post(f"/network-security/findings/{fid}/explain")
+    app_client.delete("/skills/network-security")
+    generations = app_client.app.state.generations  # type: ignore[attr-defined]
+    settled(app_client, lambda s: not generations.busy())
+    app_client.post("/skills/network-security")
+    fid = settled(app_client, lambda s: bool(s["findings"]))["findings"][0]["id"]
+    app_client.post(f"/network-security/findings/{fid}/explain")
+    settled(app_client, lambda s: bool(s["explaining"] and s["explaining"]["text"]))
+    first_word.set()
+    time.sleep(0.3)  # the first explanation sees it was stopped and ends
+    state = app_client.get("/network-security").json()
+    assert state["explaining"] is not None and generations.busy()
+    app_client.delete("/skills/network-security")
+
+
 def test_a_model_that_cannot_start_frees_the_lock(
     app_client: TestClient, reader: FakeReader, answers: FakeAnswers
 ) -> None:
@@ -626,6 +660,23 @@ def test_a_file_whose_key_is_gone_is_deleted(settings: Settings) -> None:
     assert store.load().findings
     store.path.write_bytes(store.path.read_bytes()[:-1] + b"x")  # tampered or a different key
     assert store.load() == Kept() and not store.path.exists()
+
+
+def test_a_damaged_key_entry_starts_over_instead_of_failing(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aios_backend.apps.network_security import repository
+
+    secrets: dict[str, str] = {}
+    monkeypatch.setattr(repository, "get_secret", lambda name: secrets.get(name))
+    monkeypatch.setattr(repository, "set_secret", lambda name, value: secrets.update({name: value}))
+    store = Store(replace(settings, db_key=None))
+    store.save(check(reading(shares=(CLIENTS,))))
+    assert store.load().findings
+    secrets[repository.KEYSTORE_ENTRY] = "not hex"
+    assert store.load() == Kept() and not store.path.exists()
+    store.save(check(reading(shares=(CLIENTS,))))  # a new key is made
+    assert store.load().findings
 
 
 def test_snapshot_of_reading_keeps_every_field() -> None:

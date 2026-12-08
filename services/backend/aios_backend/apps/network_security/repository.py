@@ -55,7 +55,14 @@ class Store:
             return self._fixed
         value = get_secret(KEYSTORE_ENTRY)
         if value:
-            return bytes.fromhex(value)
+            try:
+                key = bytes.fromhex(value)
+            except ValueError:
+                key = b""
+            if len(key) == 32:
+                return key
+            # A damaged entry: the file cannot be read with it, so it is deleted (load), and a
+            # new key is made for the next save.
         if not create:
             return None
         key = secrets.token_bytes(32)
