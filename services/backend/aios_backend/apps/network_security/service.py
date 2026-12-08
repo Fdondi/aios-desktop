@@ -240,10 +240,13 @@ class NetworkChecks:
         self._run += 1
 
     def _stop_explaining(self) -> None:
-        """Stop an explanation being written: it frees the AI model, and nothing it wrote is kept."""
+        """Stop an explanation being written; nothing it wrote is kept. Chat may answer at once:
+        before its first word the model cannot be interrupted (loading, reading the prompt), so
+        the request is let go now and closed when that word arrives."""
         current = self._generations.current()
         if current is not None and current.conversation_id == GENERATION_ID:
             current.cancel.set()
+            self._generations.end(current)
         self._explaining = None
 
     def _begin(self, finding_id: str | None) -> None:
