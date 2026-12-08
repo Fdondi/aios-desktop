@@ -344,6 +344,37 @@ def test_found_in_testing_files_of_one_name_are_told_apart_by_their_folder(
     ]
 
 
+def _offices(app_client: TestClient, tmp_path: Path) -> None:
+    root = tmp_path / "Checks"
+    for office, text in (("North office", "52000 euros"), ("South office", "37000 euros")):
+        (root / office).mkdir(parents=True)
+        (root / office / "Budget plan.txt").write_text(f"Budget plan: {text} for 2026.", "utf-8")
+    app_client.post("/knowledge/folder", json={"path": str(root)})
+
+
+def test_found_in_testing_a_question_naming_both_folders_uses_both_files(
+    app_client: TestClient, tmp_path: Path
+) -> None:
+    """Found in testing: "Compare the budget in the North and South office budget plans" asked
+    which file was meant, though the question names both."""
+    _offices(app_client, tmp_path)
+    answer = ask(app_client, "Compare the budget in the North and South office budget plans")
+    assert "choices" not in answer["knowledge"], answer["knowledge"]
+    places = {s["place"] or "" for s in answer["sources"]}
+    texts = " ".join(s["text"] for s in answer["sources"])
+    assert "52000" in texts and "37000" in texts, (places, texts)
+
+
+def test_found_in_testing_a_question_naming_one_folder_uses_that_file(
+    app_client: TestClient, tmp_path: Path
+) -> None:
+    _offices(app_client, tmp_path)
+    answer = ask(app_client, "What does the South office budget plan say?")
+    assert "choices" not in answer["knowledge"], answer["knowledge"]
+    texts = " ".join(s["text"] for s in answer["sources"])
+    assert "37000" in texts and "52000" not in texts, texts
+
+
 def test_found_in_testing_lines_of_only_passage_numbers_are_removed() -> None:
     """Found in testing: an answer ended with a line holding only "[2]"."""
     answer = "The tasks are:\n- fix the login page [6]\n- add export [4]\n\n[2]\n"

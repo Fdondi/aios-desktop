@@ -271,7 +271,18 @@ def plan(
             },
         )
     ready_names = [d for d in names if d.status == "ready"]
-    if len(ready_names) > 1 and strong:  # F9: two files fit the name equally well
+    only: set[str] | None = None
+    if len(ready_names) > 1 and strong:
+        # Found in testing: "the North and South office budget plans" names the folders that
+        # tell the files apart; those files are meant, and no choice is asked.
+        meant = _named_by_folder(session, question, ready_names)
+        if meant:
+            only = {d.id for d in meant}
+            ready_names = meant
+            if len(meant) > 1:
+                kind = Kind.ACROSS
+                meta["kind"] = kind.value
+    if len(ready_names) > 1 and strong and only is None:  # F9: two files fit the name equally
         # Each told apart by the folder it is in (found in testing: two files of one name in one
         # collection had the same label).
         labels = [f"{d.name} · {_folder_of(session, d)}" for d in ready_names]
@@ -303,7 +314,11 @@ def plan(
             narrow=not many,
         )
     )
-    if search.unknown_names(session, question, where):
+    if only is not None:
+        if len(only) == 1 and probe is not None and not many:
+            result = search.search(session, question, where, previous, earlier_docs, narrow=False)
+        result.found = [f for f in result.found if f.doc.id in only]
+    elif search.unknown_names(session, question, where):
         result.found = []  # it asks about something the library has never seen (C5, T9)
     if many and _FIGURES.search(question):
         # Figures across files: passages that hold amounts first, so each file shows its figures
@@ -406,6 +421,15 @@ def save(session: Session, message: Message, conv_project: str, conv_id: str, p:
 def chosen_meta(doc_ids: list[str]) -> dict[str, Any]:
     """An answer written from files the person chose (Chosen files): marked too (R3)."""
     return {"kind": CHOSEN, "doc_ids": doc_ids, "used": True}
+
+
+def _named_by_folder(session: Session, question: str, docs: list[search.Doc]) -> list[search.Doc]:
+    """The files of one name whose folder the question names, by the folder words that tell
+    them apart ("North", "South"; not "office", which all share)."""
+    folders = {d.id: set(search.words(_folder_of(session, d))) for d in docs}
+    shared = set.intersection(*folders.values()) if folders else set()
+    asked = set(search.words(question))
+    return [d for d in docs if (folders[d.id] - shared) & asked]
 
 
 def _folder_of(session: Session, doc: search.Doc) -> str:
