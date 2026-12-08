@@ -1,4 +1,8 @@
-"""Reading whole documents in the background (My secure knowledge, up to 50 pages).
+"""Reading documents in the background (My secure knowledge), in layers (whole-library spec B11).
+
+First a short gist of every document, so a library summary can be made at once; then, from the
+gists, a summary of each collection, kept ready; then the full reading below, only for documents
+of up to ``retrieval.MAX_PAGES`` pages (C9: a longer one is searched by passage and has its gist).
 
 The local model reads a few pages at a time, so a question about a long document is answered
 from the pages that match it (``aios_backend.retrieval``). So that nothing in a document is out of
@@ -21,19 +25,40 @@ import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, or_, select
 
 from aios_backend import retrieval
 from aios_backend.apps.chat.answers import AnswerSource
 from aios_backend.runtime import Generations
 from aios_common.logging import get_logger, log_event
+from db.base import utcnow
 from db.lookups import default_model_id
-from db.models import KnowledgeDoc
+from db.models import KnowledgeCollectionSummary, KnowledgeDoc, KnowledgePassage
 from db.session import Database
 
 SECTION_CHARS = retrieval.SECTION_CHARS
 NOTE_CHARS = 600  # a note on a section: about three sentences
 OVERVIEW_CHARS = 1_500  # the overview of the whole document
+GIST_CHARS = 300  # the gist of a document: one or two sentences
+GIST_INPUT_CHARS = 1_500  # what the model reads for a gist: short, so it is done in seconds
+# Background work starts only when no answer has been written for this long (found in testing:
+# a question waited behind a long background request, and Stop could not reach it).
+QUIET_S = 30.0
+COLLECTION_CHARS = 1_200  # the summary of a collection
+# A document is read in full when it is at most this long: pages, or characters for a file
+# without pages (about 3,500 a page).
+FULL_READ_CHARS = retrieval.MAX_PAGES * 3_500
+
+GIST_PROMPT = (
+    'Below is the beginning of the document "{name}". In at most two short sentences, say what '
+    "this document is and what it is about. Keep names, numbers and dates exactly as written. "
+    "Do not add anything that is not in the text.\n\n{text}"
+)
+COLLECTION_PROMPT = (
+    'Below is a short note on each of the {count} documents in the collection "{collection}". '
+    "In at most six sentences, say what this collection holds: its main subjects, the kinds of "
+    "document and the periods they cover. Use only the notes.\n\n{notes}"
+)
 
 SECTION_PROMPT = (
     'Below is part {part} of {parts} (pages {pages}) of the document "{name}". In at most three '
@@ -47,6 +72,25 @@ OVERVIEW_PROMPT = (
 )
 
 log = get_logger("digests")
+
+# The gist and the overview are passages too (whole-library spec B4: one keyword index over
+# passages, file names, notes and overviews), before the document's own passages.
+SUMMARY_SEQ, OVERVIEW_SEQ = -2, -1
+
+
+def _searchable(session: Any, doc: KnowledgeDoc, seq: int, place: str, text: str) -> None:
+    """Store what the local model wrote about a document as a passage, so the keyword index and
+    the meaning index find it; it goes when the document is read again or removed."""
+    session.execute(
+        delete(KnowledgePassage).where(
+            KnowledgePassage.doc_id == doc.id, KnowledgePassage.seq == seq
+        )
+    )
+    session.add(
+        KnowledgePassage(
+            doc_id=doc.id, seq=seq, page=1, place=place, text=f"{doc.name} · {place}\n{text}"
+        )
+    )
 
 
 def _capped(chunks: Iterator[str], limit: int) -> str:
@@ -106,26 +150,119 @@ class Digests:
             self._stop.wait(0.5 if worked else self._poll)
 
     def step(self) -> bool:
-        """Read one section (or write one overview). True if something was done."""
-        if self._generations.busy():
-            return False
+        """Write one gist, one collection summary, or read one section (or write one overview),
+        in that order. True if something was done."""
+        if not self._generations.quiet_for(QUIET_S):
+            return False  # the person is chatting: their questions come first
         answers = self._answers()
         if answers is None:
             return False
         with self._db.session() as session:
             model_id = default_model_id(session)
+        if model_id is None or answers.model("local", model_id) is None:
+            return False  # no local model can answer now
+        return (
+            self._gist(answers, model_id)
+            or self._collection(answers, model_id)
+            or self._full(answers, model_id)
+        )
+
+    def _gist(self, answers: AnswerSource, model_id: str) -> bool:
+        """The gist of the oldest document that has none (B11)."""
+        with self._db.session() as session:
             doc = session.scalars(
                 select(KnowledgeDoc)
-                .where(KnowledgeDoc.status == "ready", KnowledgeDoc.overview.is_(None))
+                .where(KnowledgeDoc.status == "ready", KnowledgeDoc.gist.is_(None))
                 .order_by(KnowledgeDoc.created_at)
                 .limit(1)
             ).first()
-            if model_id is None or doc is None:
+            if doc is None:
+                return False
+            doc_id, name, text = doc.id, doc.name, doc.text
+        start = retrieval.sections(text, None, GIST_INPUT_CHARS)
+        body = (start[0][1] if start else text)[:GIST_INPUT_CHARS]
+        gist = self._ask(answers, model_id, GIST_PROMPT.format(name=name, text=body), GIST_CHARS)
+        with self._db.session() as session:
+            doc = session.get(KnowledgeDoc, doc_id)
+            if doc is None or doc.status != "ready" or doc.gist is not None or doc.text != text:
+                return False  # removed or read again meanwhile
+            doc.gist = gist or "(no gist)"
+            if gist:
+                _searchable(session, doc, SUMMARY_SEQ, "summary", gist)
+            session.commit()
+        return True
+
+    def _collection(self, answers: AnswerSource, model_id: str) -> bool:
+        """A collection's summary from its gists, once every ready document in it has one and
+        the summary was made from fewer (B11: kept ready for a library summary)."""
+        with self._db.session() as session:
+            counts = session.execute(
+                select(
+                    KnowledgeDoc.collection,
+                    func.count(KnowledgeDoc.gist),
+                    func.count(),
+                )
+                .where(KnowledgeDoc.status == "ready")
+                .group_by(KnowledgeDoc.collection)
+            ).all()
+            made = {
+                c.collection: c.docs for c in session.scalars(select(KnowledgeCollectionSummary))
+            }
+            due = [c for c, gisted, total in counts if gisted == total and made.get(c) != gisted]
+            if not due:
+                return False
+            collection = sorted(due)[0]
+            rows = session.execute(
+                select(KnowledgeDoc.name, KnowledgeDoc.gist)
+                .where(KnowledgeDoc.collection == collection, KnowledgeDoc.status == "ready")
+                .order_by(KnowledgeDoc.name)
+            ).all()
+        lines, size = [], 0
+        for name, gist in rows:
+            line = f"- {name}: {' '.join((gist or '').split())}"
+            if size + len(line) > SECTION_CHARS:
+                break
+            lines.append(line)
+            size += len(line) + 1
+        prompt = COLLECTION_PROMPT.format(
+            count=len(rows), collection=collection, notes="\n".join(lines)
+        )
+        summary = self._ask(answers, model_id, prompt, COLLECTION_CHARS)
+        with self._db.session() as session:
+            row = session.get(KnowledgeCollectionSummary, collection)
+            if row is None:
+                row = KnowledgeCollectionSummary(collection=collection, summary="", docs=0)
+                session.add(row)
+            row.summary, row.docs = summary or "(no summary)", len(rows)
+            row.made_at = utcnow()
+            session.commit()
+        log_event(log, "collection_summarised", documents=len(rows))
+        return True
+
+    def _full(self, answers: AnswerSource, model_id: str) -> bool:
+        """One section of the oldest document not yet read in full, or its overview. Only
+        documents of up to ``retrieval.MAX_PAGES`` pages (C9)."""
+        with self._db.session() as session:
+            doc = session.scalars(
+                select(KnowledgeDoc)
+                .where(
+                    KnowledgeDoc.status == "ready",
+                    KnowledgeDoc.overview.is_(None),
+                    or_(
+                        KnowledgeDoc.read_wanted.is_(True),
+                        KnowledgeDoc.pages <= retrieval.MAX_PAGES,
+                        KnowledgeDoc.pages.is_(None)
+                        & (func.length(KnowledgeDoc.text) <= FULL_READ_CHARS),
+                    ),
+                )
+                # A summary someone asked for comes first (C9).
+                .order_by(KnowledgeDoc.read_wanted.desc(), KnowledgeDoc.created_at)
+                .limit(1)
+            ).first()
+            if doc is None:
                 return False
             doc_id, name, text, pages = doc.id, doc.name, doc.text, doc.pages
             notes: list[dict[str, Any]] = json.loads(doc.notes or "[]")
-        if answers.model("local", model_id) is None:
-            return False  # no local model can answer now
         parts = retrieval.sections(text, pages, SECTION_CHARS)
         if not parts:
             return self._save(doc_id, len(notes), notes, "The document has no text.")
@@ -164,5 +301,6 @@ class Digests:
             doc.notes = json.dumps(notes)
             if overview is not None:
                 doc.overview = overview
+                _searchable(session, doc, OVERVIEW_SEQ, "overview", overview)
             session.commit()
         return True

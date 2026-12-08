@@ -10,6 +10,7 @@ import html
 import io
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from aios_backend import retrieval
 
@@ -42,10 +43,6 @@ NO_TEXT = (
 )
 DAMAGED = "AIOS could not open this file. It may be damaged or protected with a password."
 OLD_FORMAT = "This is an older {kind} format. Save it as {modern} from {kind}, then add it again."
-TOO_MANY_PAGES = (
-    "This document is longer than 50 pages. AIOS reads documents of up to 50 pages in this "
-    "version: split it into smaller files, then add them."
-)
 
 
 class Unreadable(Exception):
@@ -58,6 +55,31 @@ class Unreadable(Exception):
 class Read:
     text: str
     pages: int | None = None
+    # The document's own date, from its properties (last modified, else created): the catalogue
+    # uses it to tell which copy is the latest (whole-library spec C3).
+    date: datetime | None = None
+
+
+# Dates the blank templates of common libraries carry: a file made from one and never saved by
+# an office program keeps them, and they say nothing about the document (found in testing:
+# "27 Jan 2013" and "23 Dec 2013" on files made in 2026).
+_TEMPLATE_DATES = frozenset(
+    {
+        datetime(2013, 12, 23, 23, 15, tzinfo=UTC),  # python-docx
+        datetime(2013, 1, 27, 9, 15, 58, tzinfo=UTC),  # python-pptx, modified
+        datetime(2013, 1, 27, 9, 14, 16, tzinfo=UTC),  # python-pptx, created
+    }
+)
+
+
+def _when(*values: object) -> datetime | None:
+    """The first value that is a real date, in UTC (a date without a zone is taken as UTC)."""
+    for value in values:
+        if isinstance(value, datetime):
+            when = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+            if when not in _TEMPLATE_DATES:
+                return when
+    return None
 
 
 def ending(name: str) -> str:
@@ -109,8 +131,8 @@ def read(name: str, data: bytes) -> Read:
         raise Unreadable(DAMAGED) from exc
     if not result.text.strip():
         raise Unreadable(NO_TEXT)
-    if retrieval.count_pages(result.text, result.pages) > retrieval.MAX_PAGES:
-        raise Unreadable(TOO_MANY_PAGES)
+    # Documents of any length are read (whole-library spec C9): long ones are searched by
+    # passage, and only a gist is written for them unless their summary is asked for.
     return result
 
 
@@ -123,9 +145,27 @@ def _text(data: bytes) -> Read:
     return Read(data.decode("utf-8", errors="replace"))
 
 
+# Marks in a document's text that keep its places for passages and sources (whole-library spec
+# B3, F5): the sheet and the number of each row, and Word headings where they stand.
+def sheet_mark(name: str) -> str:
+    return f"[Sheet: {name}]"
+
+
+def row_mark(number: int) -> str:
+    return f"[Row {number}]"
+
+
+def heading_mark(text: str) -> str:
+    return f"[Heading: {' '.join(text.split())[:150]}]"
+
+
 def _csv(data: bytes) -> Read:
     rows = csv.reader(io.StringIO(_text(data).text))
-    return Read("\n".join(", ".join(cell for cell in row) for row in rows))
+    lines = [sheet_mark("")]
+    for number, row in enumerate(rows, start=1):
+        if any(cell.strip() for cell in row):
+            lines.append(f"{row_mark(number)} " + ", ".join(cell for cell in row))
+    return Read("\n".join(lines))
 
 
 def _html(data: bytes) -> Read:
@@ -151,18 +191,36 @@ def _pdf(data: bytes) -> Read:
     # Each page starts with its mark, so a question can be answered from the right page.
     pages = [page.extract_text() or "" for page in reader.pages]
     marked = [f"{retrieval.page_mark(n)}\n{t}" for n, t in enumerate(pages, start=1) if t.strip()]
-    return Read("\n\n".join(marked), pages=len(reader.pages))
+    try:
+        info = reader.metadata
+        date = _when(info.modification_date, info.creation_date) if info else None
+    except Exception:  # a date it cannot parse: the file date is used instead
+        date = None
+    return Read("\n\n".join(marked), pages=len(reader.pages), date=date)
 
 
 def _docx(data: bytes) -> Read:
     import docx
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
     document = docx.Document(io.BytesIO(data))
-    parts = [p.text for p in document.paragraphs]
-    for table in document.tables:
-        for row in table.rows:
-            parts.append(" | ".join(cell.text for cell in row.cells))
-    return Read("\n".join(parts))
+    # In the order they stand: a table stays where it is (B3), a heading marks a section (F5).
+    parts = []
+    for child in document.element.body.iterchildren():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            para = Paragraph(child, document)
+            style = (para.style.name if para.style is not None else "") or ""
+            if para.text.strip() and (style.startswith("Heading") or style == "Title"):
+                parts.append(heading_mark(para.text))
+            else:
+                parts.append(para.text)
+        elif tag == "tbl":
+            for row in Table(child, document).rows:
+                parts.append(" | ".join(cell.text for cell in row.cells))
+    core = document.core_properties
+    return Read("\n".join(parts), date=_when(core.modified, core.created))
 
 
 def _xlsx(data: bytes) -> Read:
@@ -171,13 +229,15 @@ def _xlsx(data: bytes) -> Read:
     book = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     parts = []
     for sheet in book.worksheets:
-        parts.append(f"Sheet: {sheet.title}")
-        for row in sheet.iter_rows(values_only=True):
+        parts.append(sheet_mark(sheet.title))
+        for number, row in enumerate(sheet.iter_rows(values_only=True), start=1):
             cells = ["" if v is None else str(v) for v in row]
             if any(cells):
-                parts.append(", ".join(cells))
+                parts.append(f"{row_mark(number)} " + ", ".join(cells))
+    props = book.properties
+    date = _when(props.modified, props.created) if props else None
     book.close()
-    return Read("\n".join(parts))
+    return Read("\n".join(parts), date=date)
 
 
 def _pptx(data: bytes) -> Read:
@@ -190,7 +250,8 @@ def _pptx(data: bytes) -> Read:
         for shape in slide.shapes:
             if shape.has_text_frame:
                 parts.append(shape.text_frame.text)
-    return Read("\n".join(parts), pages=len(deck.slides))
+    core = deck.core_properties
+    return Read("\n".join(parts), pages=len(deck.slides), date=_when(core.modified, core.created))
 
 
 _READERS = {
