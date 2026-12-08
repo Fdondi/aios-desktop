@@ -191,6 +191,23 @@ def test_shared_folders() -> None:
     assert check(reading(shares=(CLIENTS, readable)), second).findings[0].share.name == "Clients"
 
 
+def test_a_share_read_at_last_is_not_kept_under_the_other_rule() -> None:
+    """Permissions not read, then read: the "could not check" finding goes, and nothing stays."""
+    first = check(reading(shares=(CLIENTS,)))
+    assert kinds(first) == [("share_unchecked", "unchecked")]
+    readable = replace(CLIENTS, share_access=(), file_access=())
+    second = check(reading(shares=(readable,)), first)
+    assert kinds(second) == []
+    assert kinds(check(reading(shares=(readable,)), second)) == []
+    # A new share whose permissions are later read stays "new" until it is no longer shared.
+    added = Share("Projects", "D:\\Projects", None, None)
+    third = check(reading(shares=(readable, added)), second)
+    assert kinds(third) == [("share_new", "new")]
+    fourth = check(reading(shares=(readable, replace(added, share_access=()))), third)
+    assert kinds(fourth) == [("share_new", "new")]
+    assert kinds(check(reading(shares=(readable,)), fourth)) == []
+
+
 def test_first_seen_is_kept_no_longer_than_fourteen_days() -> None:
     first = check(reading())
     assert first.snapshot.connected[0].program.first_seen == NOW
@@ -462,9 +479,11 @@ def test_delete_findings_now(
     reader.reading = reading(shares=(CLIENTS,))
     app_client.post("/skills/network-security")
     settled(app_client, lambda s: bool(s["findings"]))
+    reader.hold = threading.Event()  # the next check, due at once, does not finish meanwhile
     assert app_client.delete("/network-security/findings").status_code == 204
     state = app_client.get("/network-security").json()
     assert (state["findings"], state["last_check"]) == ([], None)
+    reader.hold.set()
 
 
 def test_activity_notes_switching_and_deleting_never_a_finding(

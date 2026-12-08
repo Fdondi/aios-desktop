@@ -86,19 +86,32 @@ try {
   $paths = @($parsed | ForEach-Object { [string]$_ })
 } catch {}
 # A Microsoft Store app's files are signed as one package, not one by one, and Windows checks the
-# package's signature when it installs it. A file that is not signed itself but sits in an
-# installed, signed package takes the package's publisher. Read once, only when needed.
+# package's signature when it installs it. A file that is not signed itself takes its package's
+# publisher only for a package from the Store or Windows, in the folders Windows keeps them in,
+# which a standard user cannot write to. Read once, only when needed.
 $store = @{ read = $false; packages = @() }
+$kept = @((Join-Path $env:ProgramFiles 'WindowsApps'), (Join-Path $env:SystemRoot 'SystemApps')) |
+  ForEach-Object { $_.TrimEnd('\') + '\' }
+function Under($p, $root) { $p.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) }
 function Package($p) {
   if (-not $store.read) {
     $store.read = $true
     try { $store.packages = @(Get-AppxPackage | Where-Object {
-      $_.InstallLocation -and [string]$_.SignatureKind -ne 'None' }) } catch {}
+      $_.InstallLocation -and @('Store', 'System') -contains [string]$_.SignatureKind }) } catch {}
   }
+  if (-not ($kept | Where-Object { Under $p $_ })) { return $null }
   foreach ($k in $store.packages) {
-    $root = ([string]$k.InstallLocation).TrimEnd('\') + '\'
-    if ($p.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { return $k }
+    if (Under $p (([string]$k.InstallLocation).TrimEnd('\') + '\')) { return $k }
   }
+  return $null
+}
+# The publisher's name as the app shows it; the certificate's name (often a code) if not given.
+function PackagePublisher($k) {
+  try {
+    $name = [string](Get-AppxPackageManifest -Package $k.PackageFullName).Package.Properties.PublisherDisplayName
+    if ($name -and -not $name.StartsWith('ms-resource:')) { return $name }
+  } catch {}
+  if ([string]$k.Publisher -match '(?:^|,)\s*CN=("[^"]+"|[^,]+)') { return $matches[1].Trim().Trim('"') }
   return $null
 }
 $out.signatures = @(foreach ($p in $paths) {
@@ -112,9 +125,10 @@ $out.signatures = @(foreach ($p in $paths) {
     }
     if ($status -eq 'NotSigned') {
       $k = Package $p
-      if ($k -and [string]$k.Publisher -match '(?:^|,)\s*CN=("[^"]+"|[^,]+)') {
+      $name = if ($k) { PackagePublisher $k } else { $null }
+      if ($name) {
         $status = 'Valid'
-        $signer = $matches[1].Trim().Trim('"')
+        $signer = $name
       }
     }
     [ordered]@{ path = $p; status = $status; signer = $signer }

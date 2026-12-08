@@ -145,12 +145,12 @@ def findings(
             else None
         )
         for share in snapshot.shares:
-            subject = f"share:{share.name.lower()}"
-            if had is not None and share.name.lower() not in had:
-                add(subject, "share_new", "new", share=share)
+            # Each rule has its own subject, so a finding never comes back under the other rule.
+            name = share.name.lower()
+            new = f"share_new:{name}"
+            if (had is not None and name not in had) or finding_id(new) in kept:
+                add(new, "share_new", "new", share=share)  # still new until it is gone
             elif share.share_access is None or share.file_access is None:
-                add(subject, "share_unchecked", "unchecked", share=share)
-            elif finding_id(subject) in kept:
-                add(subject, "share_new", "new", share=share)  # still new until it is gone
+                add(f"share_unchecked:{name}", "share_unchecked", "unchecked", share=share)
 
     return sorted(out, key=lambda f: (_ORDER[f.label], f.first_seen))

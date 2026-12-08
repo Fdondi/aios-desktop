@@ -12,7 +12,8 @@ it found. The prototype simulates everything; its handover lists the open points
 - **Reading, behind the platform layer.** `aios_common.platforms.network` reads TCP connections and
   listening ports with psutil (no administrator rights). `windows_network` adds, in one Windows
   PowerShell run per check, the publisher of each program (`Get-AuthenticodeSignature`; for a
-  Microsoft Store app's file that is not signed itself, its signed package's, `Get-AppxPackage`), Windows
+  file that is not signed itself, inside a Store or Windows package in the folders Windows keeps
+  them in, the package's publisher as the app names it, `Get-AppxPackage`), Windows
   Firewall per kind of network as in force (`Get-NetFirewallProfile`, active store), other makers'
   firewalls that Windows Security reports as on, and shared folders with who can open the share and
   the files. Program paths go to PowerShell on its input, never in the command. Accounts are matched
@@ -50,10 +51,18 @@ it found. The prototype simulates everything; its handover lists the open points
 **Consequences.**
 - No administrator rights and no prompt: who can open a share is usually "Could not check".
 - A program that is connected only between two checks is missed (R8, said on the screen).
-- The Windows reading is tested on a Windows VM, not in CI; CI tests the rules, the store and the
-  API with a fake reader, and the parser of PowerShell's answer.
-- To confirm with the product owner: the rules above, explanations without an evidence event, and
-  the card's example (changed to what version 1 can say: no "address AIOS has not seen before").
+- A program with no publisher that is already connected at the first check (after adding the
+  skill, or after deleting the findings) is listed but not flagged: the rule looks for what changed
+  since the check before. The screen's limits say so.
+- CI tests the rules, the store and the API with a fake reader, the parser of PowerShell's answer,
+  and, on the Windows runner, the real script (publishers, firewall and shares come back). What a
+  real computer shows, such as Store apps and changed firewall or shares, is tested on a Windows VM.
+- The script is passed as `-EncodedCommand` with `-ExecutionPolicy Bypass`, which endpoint
+  security tools may flag. Shipping it as a signed `.ps1` with the signed build would avoid that.
+- To confirm with the product owner: the rules above (including firewall off flagged for all three
+  kinds of network, also one the computer is not using), explanations without an evidence event,
+  and the card's example (changed to what version 1 can say: no "address AIOS has not seen
+  before").
 
 **Where.** `packages/py/aios-common/src/aios_common/platforms/network.py`, `windows_network.py`;
 `services/backend/aios_backend/apps/network_security/`; `apps/ui/src/features/network-security/`,
