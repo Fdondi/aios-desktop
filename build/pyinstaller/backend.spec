@@ -8,8 +8,12 @@
 # libraries). The search model itself is not shipped here: it is downloaded on request (R10).
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
+# keyring's Secret Service backend (Linux, B3) imports secretstorage and jeepney inside a try block;
+# they are listed so a missing import can never fall back silently. Not installed on Windows.
 hidden = (collect_submodules("aios_backend") + collect_submodules("db") + collect_submodules("uvicorn")
           + collect_submodules("aios_common") + collect_submodules("keyring.backends")
+          + collect_submodules("secretstorage")
+          + collect_submodules("jeepney", filter=lambda name: ".trio" not in name)
           + ["sqlcipher3", "sqlcipher3.dbapi2"])
 datas = (collect_data_files("db", include_py_files=True, includes=["migrations/**/*"])
          + collect_data_files("aios_backend", includes=["apps/models/*.json", "provider_prices.json"]))
