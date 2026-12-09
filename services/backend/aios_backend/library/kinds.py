@@ -219,6 +219,16 @@ EXAMPLES: dict[Kind, tuple[str, ...]] = {
         "What was decided in the last meeting?",
         "Cosa dice il contratto sul pagamento?",
         "Was steht im Vertrag zur Zahlung?",
+        # Everyday questions about the person's own organisation, as people ask them without
+        # naming a document (found in QA: each of these stayed normal chat).
+        "How many days of holiday do our employees get?",
+        "When does the warranty of our laptops end?",
+        "What is the budget for our firewall replacement?",
+        "How long do we keep our backups?",
+        "What is our hotel limit per night on business trips?",
+        "Which supplier delivers to our warehouse on Tuesdays?",
+        "Quanti giorni di ferie hanno i nostri dipendenti?",
+        "Wie viele Urlaubstage haben unsere Mitarbeiter?",
     ),
     Kind.SUMMARISE: (
         "Summarise all my documents",
@@ -244,6 +254,17 @@ CHAT_EXAMPLES: tuple[str, ...] = (
     "How do I write a good meeting agenda?",
     "Scrivi una poesia sull'estate",
     "Erkläre mir, wie ein Motor funktioniert",
+    # General questions that sound like the everyday ones above, so those win only when they
+    # are about the person's own organisation.
+    "How many days are there in a leap year?",
+    "What does a laptop warranty usually cover?",
+    "How do I plan a budget for a family holiday?",
+    "What is a good way to back up my phone?",
+    "How much does a hotel in Rome usually cost?",
+    "What is the best time to visit Japan?",
+    "Who wrote Romeo and Juliet?",
+    "Quanti giorni ha un anno bisestile?",
+    "Wie viele Tage hat ein Schaltjahr?",
 )
 MARGIN = 0.10  # measured: normal chat reached +0.087, "Which tasks are still open?" +0.145
 

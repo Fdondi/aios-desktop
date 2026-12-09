@@ -76,12 +76,33 @@ FILE_DATE = "file date"
 VERSION = "version in the name"
 
 
+# Marks a copy gets from Windows, Office or a person: "Plan - Copy.docx", "Plan (1).docx",
+# "Copy of Plan.docx", "Copia di Plan.docx", "Plan - Kopie.docx".
+_COPY_MARK = re.compile(
+    r"(?i)(?:\(\d+\)|\[\d+\]|-\s*(?:copy|copia|kopie)\b|\b(?:copy|copia|kopie) (?:of|di|von)\b)"
+)
+
+
+def is_copy(name: str) -> bool:
+    """The name carries a copy mark (a copy, not the original)."""
+    return bool(_COPY_MARK.search(stem(name)))
+
+
 def latest_key(
-    doc_date: datetime | None, file_date: datetime | None, version: str | None
-) -> tuple[datetime, tuple[int, ...]]:
-    """Sort key, newest last: the document's own date, else the file date; then the version."""
+    doc_date: datetime | None,
+    file_date: datetime | None,
+    version: str | None,
+    name: str = "",
+) -> tuple[datetime, tuple[int, ...], int]:
+    """Sort key, newest last: the document's own date, else the file date; then the version;
+    then the original before its copy, when nothing else tells them apart (found in QA:
+    "Network plan v2 - Copy.docx" was shown as the latest and cited instead of the original)."""
     floor = datetime.min.replace(tzinfo=UTC)
-    return (as_utc(doc_date) or as_utc(file_date) or floor, version_key(version))
+    return (
+        as_utc(doc_date) or as_utc(file_date) or floor,
+        version_key(version),
+        0 if is_copy(name) else 1,
+    )
 
 
 def date_used(doc_date: datetime | None, file_date: datetime | None) -> tuple[str, datetime | None]:

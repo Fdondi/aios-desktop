@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { coverageLine } from './KnowledgeAnswer'
+import { AnswerKnowledge } from '@aios/bridge-contract'
+import { coverageLine, suggestionsOf } from './KnowledgeAnswer'
 
 describe('answers from My secure knowledge', () => {
   it('say how much of the library was searched (whole-library F8)', () => {
@@ -14,6 +15,14 @@ describe('answers from My secure knowledge', () => {
 
   it('say nothing about coverage for documents the person chose', () => {
     expect(coverageLine({ kind: 'chosen' })).toBeNull()
+  })
+
+  it('offer the documents that seem to hold the answer to a normal question (found in QA)', () => {
+    const k = AnswerKnowledge.parse({ kind: 'none', used: false, suggest: [{ doc_id: 'd1', name: 'Employee handbook.docx' }] })
+    expect(suggestionsOf(k)).toEqual([{ doc_id: 'd1', name: 'Employee handbook.docx' }])
+    expect(coverageLine(k)).toBeNull() // nothing was searched for the answer itself
+    expect(suggestionsOf({ kind: 'answer', used: true, suggest: [{ doc_id: 'd1', name: 'x' }] })).toEqual([])
+    expect(suggestionsOf({ kind: 'none' })).toEqual([])
   })
 })
 

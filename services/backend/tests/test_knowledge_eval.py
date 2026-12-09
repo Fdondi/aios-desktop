@@ -182,6 +182,20 @@ def measure(setup: Setup) -> dict[str, Any]:
     )
     out["T9 says nothing was found"] = said / len(unanswerable)
 
+    # Everyday questions that name no document (found in QA): answered from the document, or
+    # the document offered under a normal answer (B8 keeps them normal chat unless asked).
+    everyday = [q for q in qs if q.kind == "everyday"]
+    answered = offered = 0
+    for q in everyday:
+        p = plans[q.text]
+        given = " ".join(f.text for f in (p.sources if p else [])).lower()
+        if p is not None and p.meta.get("used") and q.fact.lower() in given:
+            answered += 1
+        elif p is not None and any(o["name"] in q.docs for o in p.meta.get("suggest", [])):
+            offered += 1
+    out["T3b everyday: answered"] = answered / len(everyday)
+    out["T3b everyday: answered or offered"] = (answered + offered) / len(everyday)
+
     # T1: the seven example questions of section 01
     examples = list({q.text: q for q in qs if q.text in EXAMPLES}.values())
     ok = 0
@@ -242,6 +256,7 @@ def test_the_test_library_is_what_the_spec_asks_for(setup: Setup) -> None:
         "across",
         "none",
         "unanswerable",
+        "everyday",
     }
     with setup.db.session() as s:
         statuses = [d.status for d in s.scalars(select(KnowledgeDoc))]

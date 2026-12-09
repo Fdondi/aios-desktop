@@ -11,6 +11,7 @@ recorded for Activity with document ids and counts only (R9).
 """
 
 import json
+import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -89,6 +90,16 @@ class Plan:
     whole: list[str] = field(default_factory=list)
     sources: list[search.Found] = field(default_factory=list)
     meta: dict[str, Any] = field(default_factory=dict)
+
+
+# Found in QA: with nothing found, the model was told nothing and wrote "I don't have access to
+# your documents". It is told what AIOS did, as a system note (no document text goes with it).
+NOTHING_FOUND = (
+    "AIOS searched {searched} in the person's own library (My secure knowledge) on this "
+    "computer and found nothing about this question. Start by saying so in one short sentence. "
+    "Never say you cannot access their documents. Then, if you can, answer from general "
+    "knowledge and say that this part is not from their documents."
+)
 
 
 class Written:
@@ -177,10 +188,13 @@ def plan(
         if strong and probe.agrees_on(d.id for d in names):
             kind = Kind.ANSWER
     embedder = meaning.current()
-    if kind is Kind.NONE and probe is None and embedder is not None:
-        kind = by_examples(embedder, question)  # B6: closeness to example questions
+    if kind is Kind.NONE and embedder is not None:
+        # B6: closeness to example questions, also when one word of a name matched (found in
+        # QA: "How many days of holiday does an employee get?" matched "Employee handbook" by
+        # one word, which skipped the examples, and the question stayed normal chat).
+        kind = by_examples(embedder, question)
     if kind is Kind.NONE:
-        return None
+        return _suggestion(session, question, provider, where, probe)
     cover = search.coverage(session, where)
     meta: dict[str, Any] = {
         "kind": kind.value,
@@ -325,7 +339,14 @@ def plan(
         # rather than a title that only names them (stable: the search order stays otherwise).
         result.found.sort(key=lambda f: not library_answers.has_figure(f.text))
     if not result.found:  # C5: nothing relevant; a general answer is labelled as such
-        return Plan(kind, meta={**meta, "reason": "nothing_found", "used": False})
+        searched = f"the {cover.ready} documents" + (
+            f" in the collection “{where.only}”" if where.only else ""
+        )
+        return Plan(
+            kind,
+            rules=NOTHING_FOUND.format(searched=searched),
+            meta={**meta, "reason": "nothing_found", "used": False},
+        )
     speed = prompt_speed(session, info.model_id)
     room = library_answers.room_tokens(info.context_length, budget_tokens, speed)
     room_chars = room * library_answers.CHARS_PER_TOKEN
@@ -350,6 +371,42 @@ def plan(
         sources=chosen,
         meta=meta,
     )
+
+
+SUGGEST_MOST = 2  # documents offered under a normal answer
+SUGGEST_SHARE = 0.6  # of the question's words a passage must hold to be offered
+
+
+def _suggestion(
+    session: Session,
+    question: str,
+    provider: str,
+    where: search.Scope,
+    probe: search.Result | None,
+) -> Plan | None:
+    """Normal chat, with the documents that seem to hold the answer offered under it (found in
+    QA: "How many days of paid holiday do employees get?" got a made-up answer while the
+    employee handbook said 26 days). B8: nothing is used unless the person asks for it, so the
+    answer is normal chat and the window offers "Answer from" the document. Offered only when a
+    passage holds most of the question's words, and the meaning search agrees when it is
+    installed; only with the AI on this computer (R2)."""
+    if provider != "local":
+        return None
+    asked = {search.light_stem(w) for w in search.words(question)}
+    if len(asked) < 2:
+        return None
+    result = probe if probe is not None else search.search(session, question, where, narrow=False)
+    need = max(2, math.ceil(SUGGEST_SHARE * len(asked)))
+    offered: list[dict[str, str]] = []
+    for f in result.found[:5]:
+        held = {search.light_stem(w) for w in search.words(f.text)}
+        if len(asked & held) >= need and all(o["doc_id"] != f.doc.id for o in offered):
+            offered.append({"doc_id": f.doc.id, "name": f.doc.name})
+        if len(offered) >= SUGGEST_MOST:
+            break
+    if not offered or (result.meaning_used and not result.agrees_on(o["doc_id"] for o in offered)):
+        return None
+    return Plan(Kind.NONE, meta={"kind": Kind.NONE.value, "suggest": offered, "used": False})
 
 
 def _summary_of(session: Session, doc: search.Doc, meta: dict[str, Any]) -> Plan:
@@ -426,10 +483,27 @@ def chosen_meta(doc_ids: list[str]) -> dict[str, Any]:
 def _named_by_folder(session: Session, question: str, docs: list[search.Doc]) -> list[search.Doc]:
     """The files of one name whose folder the question names, by the folder words that tell
     them apart ("North", "South"; not "office", which all share)."""
-    folders = {d.id: set(search.words(_folder_of(session, d))) for d in docs}
+    folders = {d.id: _folder_words(_folder_of(session, d)) for d in docs}
     shared = set.intersection(*folders.values()) if folders else set()
-    asked = set(search.words(question))
+    asked = _folder_words(question, asked=True)
     return [d for d in docs if (folders[d.id] - shared) & asked]
+
+
+def _folder_words(text: str, asked: bool = False) -> set[str]:
+    """The words of a folder name, or of a question, that can name a folder. A folder called
+    "IT" or "HR" counts, though "it" is also a common word (found in QA: "Compare the IT Minutes
+    and the HR Minutes" used only the HR file): such a word names the folder only when the
+    question writes it in capitals too, so "what does it say" names no folder."""
+    out = set()
+    for word in re.findall(r"[^\W_]+", text):
+        low = word.lower()
+        if low not in search.STOP_WORDS and len(low) > 1:
+            out.add(low)
+        elif word.isupper() and len(word) >= 2:
+            out.add(word)  # kept in capitals: "IT" is a folder, "it" is not
+        elif not asked and len(word) >= 2:
+            out.add(word.upper())  # a folder "it" or "It" is matched by "IT" in a question
+    return out
 
 
 def _folder_of(session: Session, doc: search.Doc) -> str:

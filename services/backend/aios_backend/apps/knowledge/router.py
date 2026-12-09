@@ -49,7 +49,7 @@ def search_model(session: DbSession, request: Request) -> SearchModelOut:
 
 @router.post(
     "/knowledge/search-model/download",
-    summary="Download the pinned search model (98 MB) through the network door",
+    summary="Download the pinned search model (about 124 MB) through the network door",
 )
 def download_search_model(session: DbSession, request: Request) -> SearchModelOut:
     return service.download_search_model(session, getattr(request.app.state, "search_model", None))

@@ -25,6 +25,7 @@ from aios_backend.library.search import (
     Found,
     Scope,
     catalogue_docs,
+    light_stem,
     matching_docs,
     named_scored,
     words,
@@ -67,13 +68,13 @@ def _line(text: str, terms: Sequence[str]) -> str:
 
 def name_matches(session: Session, question: str, where: Scope) -> list[Doc]:
     """Files whose name holds a word of the question (find "the requirements document")."""
-    terms = words(question, ASKING_WORDS)
+    terms = {light_stem(t) for t in words(question, ASKING_WORDS)}
     if not terms:
         return []
     out = []
     for doc in catalogue_docs(session, where):
-        name = " ".join(re.findall(r"[^\W_]+", doc.name.lower()))
-        if any(t in name.split() for t in terms):
+        name = re.findall(r"[^\W_]+", doc.name.lower())
+        if terms & {light_stem(w) for w in name}:  # "contracts" lists "Supply contract.docx"
             out.append(doc)
     return out
 

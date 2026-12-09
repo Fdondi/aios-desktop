@@ -30,7 +30,7 @@ def _lang(i: int) -> str:
 @dataclass(frozen=True)
 class Question:
     text: str
-    kind: str  # find | answer | summarise | across | none | unanswerable
+    kind: str  # find | answer | summarise | across | none | unanswerable | everyday
     docs: tuple[str, ...] = ()  # file names that should be found (any of them, for answers)
     fact: str = ""  # words a passage holding the answer contains
     lang: str = "en"
@@ -461,6 +461,33 @@ def build(root: Path) -> Library:
             "de",
         )
     )
+
+    # Everyday questions that name no document, as people ask them (found in QA, 9 December 2026:
+    # every question above points at a document, so Auto looked better measured than used).
+    # Measured apart: answered from the document, or the document offered under the answer.
+    for text, doc, fact, lang in (
+        ("How many days of holiday does each person get?", "Holiday policy.docx", "26 days", "en"),
+        ("When are taxis paid back?", "Expenses policy.docx", "after 10 pm", "en"),
+        ("How often do passwords change?", "Security policy.docx", "90 days", "en"),
+        ("Which class are flights booked in?", "Travel policy.docx", "economy", "en"),
+        ("How quickly are expenses paid back?", "Expenses policy.docx", "30 days", "en"),
+        ("Is train travel preferred for short trips?", "Travel policy.docx", "500 km", "en"),
+        (
+            "When do deliveries from Arvento arrive?",
+            "Supply contract Arvento.docx",
+            "Tuesday",
+            "en",
+        ),
+        ("What is the monthly price for Ardris?", "Supply contract Ardris.pdf", "937 euros", "en"),
+        ("Ogni quanto cambiano le password?", "Politica sicurezza.docx", "90 giorni", "it"),
+        (
+            "Wie viele Urlaubstage hat jede Person?",
+            "Urlaubsrichtlinie.docx",
+            "26 Urlaubstage",
+            "de",
+        ),
+    ):
+        q.append(Question(text, "everyday", (doc,), fact, lang))
 
     # Versions: network plans and the AIOS requirements, with copies (C2, C3, T5).
     projects = folder("Projects")
