@@ -589,4 +589,8 @@ def check(session: Session, message: Message) -> None:
         )
     meta["cited"] = library_answers.cited(message.content, len(rows))
     meta["unsupported"] = library_answers.unsupported(message.content, given)
+    if library_answers.not_found(message.content):
+        # The answer says the documents do not hold it: its passages were searched, not used, so
+        # the window does not show them as its sources (found in QA: six unrelated sources).
+        meta["not_found"] = True
     message.knowledge = json.dumps(meta, separators=(",", ":"))

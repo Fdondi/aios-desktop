@@ -9,6 +9,7 @@ import csv
 import html
 import io
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -159,13 +160,45 @@ def heading_mark(text: str) -> str:
     return f"[Heading: {' '.join(text.split())[:150]}]"
 
 
+def _cell(value: object) -> str:
+    """A cell as text: a date without a time of day as its date only."""
+    if value is None:
+        return ""
+    if isinstance(value, datetime) and value == datetime.combine(value.date(), datetime.min.time()):
+        return value.date().isoformat()
+    return str(value).strip()
+
+
+def _sheet_rows(rows: Iterable[Sequence[object]]) -> list[str]:
+    """The rows of a sheet, each with its number. The first row with text is the header, as it
+    is; every row under it says which value is in which column ("Asset: LT-017; Warranty until:
+    2027-06-01"; found in QA: from bare values the local model gave the purchase date of a laptop
+    as its warranty end). Empty cells are left out."""
+    lines: list[str] = []
+    header: list[str] | None = None
+    for number, row in enumerate(rows, start=1):
+        cells = [_cell(v) for v in row]
+        if not any(cells):
+            continue
+        if header is None:
+            header = cells
+            lines.append(f"{row_mark(number)} " + ", ".join(cells))
+            continue
+        if sum(1 for h in header if h) < 2:  # no header worth naming: the values as they are
+            lines.append(f"{row_mark(number)} " + ", ".join(cells))
+            continue
+        pairs = [
+            f"{header[i]}: {v}" if i < len(header) and header[i] else v
+            for i, v in enumerate(cells)
+            if v
+        ]
+        lines.append(f"{row_mark(number)} " + "; ".join(pairs))
+    return lines
+
+
 def _csv(data: bytes) -> Read:
     rows = csv.reader(io.StringIO(_text(data).text))
-    lines = [sheet_mark("")]
-    for number, row in enumerate(rows, start=1):
-        if any(cell.strip() for cell in row):
-            lines.append(f"{row_mark(number)} " + ", ".join(cell for cell in row))
-    return Read("\n".join(lines))
+    return Read("\n".join([sheet_mark(""), *_sheet_rows(rows)]))
 
 
 def _html(data: bytes) -> Read:
@@ -230,10 +263,7 @@ def _xlsx(data: bytes) -> Read:
     parts = []
     for sheet in book.worksheets:
         parts.append(sheet_mark(sheet.title))
-        for number, row in enumerate(sheet.iter_rows(values_only=True), start=1):
-            cells = ["" if v is None else str(v) for v in row]
-            if any(cells):
-                parts.append(f"{row_mark(number)} " + ", ".join(cells))
+        parts += _sheet_rows(sheet.iter_rows(values_only=True))
     props = book.properties
     date = _when(props.modified, props.created) if props else None
     book.close()

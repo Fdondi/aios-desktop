@@ -31,6 +31,19 @@ export function suggestionsOf(k: NonNullable<Message['knowledge']>): { doc_id: s
   return k.kind === 'none' && !k.used ? (k.suggest ?? []) : []
 }
 
+/** The sources listed under an answer: none for a list of files (it names them itself), and none
+ * when the answer says the documents do not hold it (found in QA: six unrelated sources). */
+export function shownSources(k: NonNullable<Message['knowledge']>, sources: Source[]): Source[] {
+  return k.kind === 'find' || k.not_found ? [] : sources
+}
+
+/** What was read for an answer that says the documents do not hold it, in place of its sources. */
+export function notFoundLine(k: NonNullable<Message['knowledge']>, sources: Source[]): string | null {
+  if (!k.not_found) return null
+  const docs = new Set(sources.map((s) => s.doc_id)).size
+  return `Not in your documents: AIOS read ${pluralise(sources.length, 'passage')} from ${pluralise(docs, 'document')}, and none of it answers this.`
+}
+
 /** While the answer is written: what was found, before the first word (F3, F4). */
 export function KnowledgeProgress({ message }: { message: Message }) {
   const k = message.knowledge
@@ -200,7 +213,8 @@ export function KnowledgeFooter({ message, isLast, generating, onAskAgainWith }:
 
   return (
     <div className="mt-2 flex max-w-[760px] flex-col gap-1.5">
-      {sources.length > 0 && k.kind !== 'find' && <SourceList sources={sources} onRemove={canRemove ? (s) => onAskAgainWith(remaining(s)) : undefined} />}
+      {shownSources(k, sources).length > 0 && <SourceList sources={sources} onRemove={canRemove ? (s) => onAskAgainWith(remaining(s)) : undefined} />}
+      {notFoundLine(k, sources) && <p className="text-xs leading-4.5 text-ink-soft">{notFoundLine(k, sources)}</p>}
 
       {k.reason === 'nothing_found' && <p className="text-xs leading-4.5 text-ink-soft">Not from your documents: nothing in My secure knowledge matched this question.</p>}
 

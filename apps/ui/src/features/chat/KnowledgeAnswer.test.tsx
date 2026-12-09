@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AnswerKnowledge } from '@aios/bridge-contract'
-import { coverageLine, suggestionsOf } from './KnowledgeAnswer'
+import { coverageLine, notFoundLine, shownSources, suggestionsOf } from './KnowledgeAnswer'
 
 describe('answers from My secure knowledge', () => {
   it('say how much of the library was searched (whole-library F8)', () => {
@@ -23,6 +23,17 @@ describe('answers from My secure knowledge', () => {
     expect(coverageLine(k)).toBeNull() // nothing was searched for the answer itself
     expect(suggestionsOf({ kind: 'answer', used: true, suggest: [{ doc_id: 'd1', name: 'x' }] })).toEqual([])
     expect(suggestionsOf({ kind: 'none' })).toEqual([])
+  })
+
+  it('show no sources for an answer that says the documents do not hold it (found in QA)', () => {
+    const passage = { n: 1, doc_id: 'd1', name: 'Travel policy.html', page: 1, place: 'page 1', text: 'Hotels: 140 euros.' }
+    const notFound = AnswerKnowledge.parse({ kind: 'answer', used: true, not_found: true, searched: 16, total: 16 })
+    expect(shownSources(notFound, [passage])).toEqual([])
+    expect(notFoundLine(notFound, [passage])).toBe('Not in your documents: AIOS read 1 passage from 1 document, and none of it answers this.')
+    const found = AnswerKnowledge.parse({ kind: 'answer', used: true })
+    expect(shownSources(found, [passage])).toEqual([passage])
+    expect(notFoundLine(found, [passage])).toBeNull()
+    expect(shownSources({ kind: 'find' }, [passage])).toEqual([]) // a list shows its files itself
   })
 })
 

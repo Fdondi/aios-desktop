@@ -30,6 +30,7 @@ from sqlalchemy import delete, func, or_, select
 
 from aios_backend import retrieval
 from aios_backend.apps.chat.answers import AnswerSource
+from aios_backend.library.answers import figures_not_in
 from aios_backend.runtime import Generations
 from aios_common.logging import get_logger, log_event
 from db.base import utcnow
@@ -102,6 +103,23 @@ def described(written: str, source: str) -> bool:
     return bool(set(words) & set(_LONG_WORD.findall(source.lower())))
 
 
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def grounded(written: str, source: str) -> str:
+    """What the model wrote without the sentences that hold a figure or date the text does not
+    (found in QA: "60 days and 30 days" in the summary of a contract of 4.800 euros over 24
+    months)."""
+    kept = [s for s in _SENTENCE.split(written.strip()) if not figures_not_in(s, source)]
+    return " ".join(kept).strip()
+
+
+def _gist_source(name: str, text: str) -> str:
+    """What a gist is written from: the name and the beginning of the text."""
+    start = retrieval.sections(text, None, GIST_INPUT_CHARS)
+    return f"{name} {(start[0][1] if start else text)[:GIST_INPUT_CHARS]}"
+
+
 log = get_logger("digests")
 
 # The gist and the overview are passages too (whole-library spec B4: one keyword index over
@@ -171,7 +189,51 @@ class Digests:
         if self._thread is not None:
             self._thread.join(timeout)
 
+    def recheck(self) -> int:
+        """Gists written before the checks on them (``described``, ``grounded``) are checked
+        once: one that fails goes, with its collection's summary, and both are written again
+        (found in QA: "BANANA" stayed in a library summary). Returns how many went."""
+        dropped: set[str] = set()
+        with self._db.session() as session:
+            rows = session.execute(
+                select(
+                    KnowledgeDoc.id, KnowledgeDoc.name, KnowledgeDoc.text, KnowledgeDoc.gist
+                ).where(KnowledgeDoc.status == "ready", KnowledgeDoc.gist.is_not(None))
+            ).all()
+            gone = 0
+            for doc_id, name, text, gist in rows:
+                if gist is None or gist == UNDESCRIBED.format(name=name):
+                    continue
+                source = _gist_source(name, text or "")
+                if described(gist, source) and not figures_not_in(gist, source):
+                    continue
+                doc = session.get(KnowledgeDoc, doc_id)
+                if doc is None:
+                    continue
+                doc.gist = None
+                session.execute(
+                    delete(KnowledgePassage).where(
+                        KnowledgePassage.doc_id == doc_id, KnowledgePassage.seq == SUMMARY_SEQ
+                    )
+                )
+                dropped.add(doc.collection)
+                gone += 1
+            if dropped:
+                session.execute(
+                    delete(KnowledgeCollectionSummary).where(
+                        KnowledgeCollectionSummary.collection.in_(dropped)
+                    )
+                )
+            session.commit()
+        if gone:
+            log_event(log, "summaries_checked_again", dropped=gone)
+        return gone
+
     def _loop(self) -> None:
+        try:
+            self.recheck()
+        except Exception as exc:  # the library stays as it is; tried again at the next start
+            log_event(log, "summaries_check_failed", error_code=type(exc).__name__)
         while not self._stop.is_set():
             try:
                 worked = self.step()
@@ -322,7 +384,9 @@ class Digests:
         """What the model wrote about ``source`` (quoted in ``prompt``), or "" when it is not a
         description of it (``described``): the rules go apart, as a system note (R6)."""
         messages = [{"role": "system", "content": RULES}, {"role": "user", "content": prompt}]
-        written = _capped(iter(answers.answer("local", model_id, messages)), limit)
+        written = grounded(
+            _capped(iter(answers.answer("local", model_id, messages)), limit), source
+        )
         return written if described(written, source) else ""
 
     def _save(

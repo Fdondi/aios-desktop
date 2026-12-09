@@ -79,16 +79,35 @@ def light_stem(word: str) -> str:
     return w
 
 
-def match_query(question: str, extra_stop: Iterable[str] = ()) -> str | None:
+def match_query(question: str, extra_stop: Iterable[str] = (), across: bool = False) -> str | None:
     """The FTS5 query for a question: its words, each quoted, any of them may match. None when
     the question has no word worth searching for (C12). A longer word is searched by its stem as
-    a prefix (``"contract"*``), so the singular finds the plural and the other way round."""
+    a prefix (``"contract"*``), so the singular finds the plural and the other way round.
+    ``across``: the same words in the other two languages too, for a question that names a file
+    in another language (``named_across``). Not otherwise: files in those languages would come
+    first, and the two searches would no longer agree on a file the question names (B8; found
+    in QA)."""
     terms: list[str] = []
     for w in words(question, extra_stop):
         term = f'"{light_stem(w)}"*' if len(w) >= STEMMED_FROM and not w.isdigit() else f'"{w}"'
-        if term not in terms:
-            terms.append(term)
+        same = sorted(_SAME_STEMS.get(light_stem(w), ())) if across else []
+        for t in [term, *(f'"{s}"*' for s in same)]:
+            if t not in terms:
+                terms.append(t)
     return " OR ".join(terms) if terms else None
+
+
+def named_across(question: str, docs: Iterable["Doc"]) -> bool:
+    """A file is named by a word of the question in another language ("maintenance" names
+    "Contratto di manutenzione Belmaro")."""
+    asked = {light_stem(w) for w in words(question)}
+    across = with_same_stems(asked) - asked
+    return any(
+        light_stem(w) in across
+        for d in docs
+        for w in _plain(catalogue.stem(d.name)).split()
+        if len(w) > 2
+    )
 
 
 @dataclass(frozen=True)
@@ -241,6 +260,58 @@ _SAME_KIND = (
     ("plan", "piano", "plans"),
 )
 _KIND_OF = {w: group[0] for group in _SAME_KIND for w in group}
+# Words of file names that mean the same in English, Italian and German: "the Belmaro maintenance
+# contract" names "Contratto di manutenzione Belmaro.pdf" (found in QA, where it named the
+# English "Supply contract Belmaro" instead), and "List my contracts" lists it.
+_SAME_WORD = (
+    *_SAME_KIND,
+    ("maintenance", "manutenzione", "wartung", "wartungsvertrag"),
+    ("supply", "fornitura", "lieferung", "liefervertrag"),
+    ("employee", "dipendente", "dipendenti", "mitarbeiter"),
+    ("handbook", "manual", "manuale", "handbuch"),
+    ("travel", "viaggio", "viaggi", "reise", "reisekosten"),
+    ("expenses", "expense", "spese", "kosten"),
+    ("price", "prezzo", "prezzi", "preis", "preise"),
+    ("offer", "quote", "quotation", "offerta", "preventivo", "angebot"),
+    ("order", "ordine", "bestellung"),
+    ("delivery", "consegna", "lieferschein"),
+    ("lease", "rental", "locazione", "affitto", "miete", "mietvertrag"),
+    ("register", "registro", "verzeichnis"),
+    ("network", "netzwerk"),
+)
+
+
+def _same_stems() -> dict[str, frozenset[str]]:
+    out: dict[str, set[str]] = {}
+    for group in _SAME_WORD:
+        stems = {light_stem(w) for w in group}
+        for s in stems:
+            out.setdefault(s, set()).update(stems - {s})
+    return {s: frozenset(others) for s, others in out.items()}
+
+
+_SAME_STEMS = _same_stems()
+
+
+def same_words(word: str) -> set[str]:
+    """The words that mean the same as ``word`` in English, Italian and German (not its own
+    forms)."""
+    stem = light_stem(word)
+    return {
+        w
+        for group in _SAME_WORD
+        if any(light_stem(x) == stem for x in group)
+        for w in group
+        if light_stem(w) != stem
+    }
+
+
+def with_same_stems(stems: Iterable[str]) -> set[str]:
+    """Stems and the stems of the words that mean the same in the other languages."""
+    out = set(stems)
+    for s in list(out):
+        out |= _SAME_STEMS.get(s, frozenset())
+    return out
 
 
 def _kind_words(words: Iterable[str]) -> set[str]:
@@ -265,7 +336,9 @@ def named_scored(session: Session, question: str, where: Scope) -> list[tuple[fl
     asked = set(asked_text.split())
     # Words of names and of the question are compared by their stems ("employees" names
     # "Employee handbook"; found in QA).
-    asked_stems = {light_stem(w) for w in asked}
+    # A word of a name in another language counts as the word asked ("maintenance" names
+    # "manutenzione").
+    asked_stems = with_same_stems(light_stem(w) for w in asked)
     docs = catalogue_docs(session, where, ready_only=False)
     words_of = {}
     df: dict[str, int] = {}
@@ -485,6 +558,25 @@ def newest_only(session: Session, found: Sequence[Found], keep: Iterable[str] = 
     ]
 
 
+START_PASSAGES = 3  # of a named file whose text lacks the question's words
+
+
+def _start_of(session: Session, doc_ids: Sequence[str]) -> list[Found]:
+    """The first passages of each file, its summary and overview first (they come before its
+    pages), in their order."""
+    ids: list[int] = []
+    for doc_id in doc_ids:
+        ids += list(
+            session.scalars(
+                select(KnowledgePassage.id)
+                .where(KnowledgePassage.doc_id == doc_id)
+                .order_by(KnowledgePassage.seq)
+                .limit(START_PASSAGES)
+            )
+        )
+    return by_passage(session, ids)
+
+
 def boosted(found: Sequence[Found], earlier: Iterable[str]) -> list[Found]:
     """Files used for the previous answer move up a few places, but keep no place they did not
     earn (C10: a boost, not a lock)."""
@@ -534,17 +626,32 @@ def search(
     ``narrow``: a file the question names narrows the search to it (not for "find all")."""
     scored = named_scored(session, question, where)
     top = scored[0][0] if scored else 0.0
+    follow_up = bool(previous) and is_follow_up(question)
+    if follow_up and top < STRONG_NAME:
+        # A follow-up that names no file of its own stays with the file the question before it
+        # named (found in QA: "And the notice period?" after a question about the Northwind
+        # contract answered from another contract's notice period). One it names moves to it.
+        before = named_scored(session, f"{previous} {question}", where)
+        if before and before[0][0] >= STRONG_NAME:
+            scored, top = before, before[0][0]
     result = Result(named=[d for s, d in scored if s >= top - 1e-9])
     # Only a file named clearly narrows the search: one word of a name ("tasks" in a question
     # about tasks in every file) does not.
     narrow = narrow and top >= STRONG_NAME
-    asked = f"{previous} {question}" if previous and is_follow_up(question) else question
-    match = match_query(asked, extra_stop)
+    asked = f"{previous} {question}" if follow_up else question
     # A file the question names narrows the search to it (two of equal strength: both).
-    only = _newest_named(result.named, question) if narrow else None
+    only = _newest_named(result.named, asked) if narrow else None
+    # Named in another language: its words are searched in that language too, in the file and
+    # for B8's comparison (found in QA: "the Belmaro maintenance contract" and its Italian file).
+    across = bool(only) and named_across(asked, [d for d in result.named if d.id in (only or [])])
+    match = match_query(asked, extra_stop, across=across)
     found = keyword(session, match, where, limit, only) if match else []
-    if only and not found and match:  # named, but its passages lack the words: everything
-        found = keyword(session, match, where, limit)
+    if only and not found:
+        # Named, but its passages lack the question's words (another language: "annual fee" in
+        # a contract that says "canone annuo"): the named file's own passages first, from its
+        # summary on, then the best of the whole library (found in QA: the named file was
+        # dropped for the whole library, and the answer came from another file).
+        found = _start_of(session, only) + (keyword(session, match, where, limit) if match else [])
     if match and only:  # B8 compares the files each search puts first in the whole library
         overall = keyword(session, match, where, 30)
     else:

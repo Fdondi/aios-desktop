@@ -12,6 +12,7 @@ Only on this computer, with the local model; logs hold counts, never a word (SR-
 """
 
 import json
+import re
 import threading
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -134,7 +135,9 @@ class Checks:
             check = session.get(KnowledgeCheck, check_id)
             if check is None or check.status != RUNNING:
                 return True  # stopped meanwhile: what was found before is kept
-            if finding and finding.strip().upper().rstrip(".") != NONE:
+            # "NONE" anywhere in it, as a word in capitals, means nothing was found (found in
+            # QA: "The documents do not mention any specific prices. NONE." was shown).
+            if finding and not re.search(rf"\b{NONE}\b", finding):
                 found: list[dict[str, Any]] = json.loads(check.findings)
                 found.append({"doc_id": doc_id, "text": finding})
                 check.findings = json.dumps(found)

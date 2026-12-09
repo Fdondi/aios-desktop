@@ -695,6 +695,8 @@ export const AnswerKnowledge = z
     summary_of: z.string().optional(),
     reading_in_full: z.boolean().optional(),
     unsupported: z.array(z.string()).optional(),
+    /** The answer says the documents do not hold it: its passages were searched, not used (found in QA). */
+    not_found: z.boolean().optional(),
     /** Normal chat, but these documents seem to hold the answer: "Answer from" each (found in QA). */
     suggest: z.array(z.object({ doc_id: z.string(), name: z.string() })).optional(),
   })

@@ -28,6 +28,7 @@ from aios_backend.library.search import (
     light_stem,
     matching_docs,
     named_scored,
+    with_same_stems,
     words,
 )
 from db.models import KnowledgeCollectionSummary, KnowledgeDoc
@@ -68,7 +69,8 @@ def _line(text: str, terms: Sequence[str]) -> str:
 
 def name_matches(session: Session, question: str, where: Scope) -> list[Doc]:
     """Files whose name holds a word of the question (find "the requirements document")."""
-    terms = {light_stem(t) for t in words(question, ASKING_WORDS)}
+    # In any of the three languages: "contracts" lists "Contratto di manutenzione.pdf".
+    terms = with_same_stems(light_stem(t) for t in words(question, ASKING_WORDS))
     if not terms:
         return []
     out = []

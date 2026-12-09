@@ -104,18 +104,16 @@ def _norm(value: str) -> str:
 def unsupported(answer: str, passages: Sequence[Found]) -> list[str]:
     """Figures and dates in the answer found in none of the passages (B10), each once."""
     given = " ".join(f.text for f in passages)
-    plain = {_norm(m.group(0)) for m in _FIGURE.finditer(given)}
-    out: list[str] = []
-    for m in _FIGURE.finditer(_CITE.sub(" ", answer)):
-        value = m.group(0)
-        if _norm(value) in plain or value in given or value in out:
-            continue
-        out.append(value)
+    out = figures_not_in(_CITE.sub(" ", answer), given)
     # Names too: a capitalised word in the middle of a sentence that no passage holds.
     lowered = given.lower()
     for sentence in re.split(r"(?<=[.!?:;])\s+|\n+", _CITE.sub(" ", answer)):
         for word in re.findall(r"[^\W\d_][\w'’-]*", sentence)[1:]:
             name = word.strip("'’-")
+            # "I've", "I'm", "Don't": a contraction is not a name (found in QA: "Check this:
+            # I've").
+            if re.split(r"['’]", name)[0].lower() in _COMMON | _CONTRACTED:
+                continue
             if (
                 len(name) >= 3
                 and name[0].isupper()
@@ -126,6 +124,50 @@ def unsupported(answer: str, passages: Sequence[Found]) -> list[str]:
             ):
                 out.append(name)
     return out[:20]
+
+
+_CONTRACTED = frozenset("don doesn didn isn aren wasn weren won can couldn shouldn wouldn".split())
+
+
+def figures_not_in(text: str, source: str) -> list[str]:
+    """Figures and dates in ``text`` that ``source`` does not hold (thousands separators and
+    decimal commas aside), each once."""
+    plain = {_norm(m.group(0)) for m in _FIGURE.finditer(source)}
+    out: list[str] = []
+    for m in _FIGURE.finditer(text):
+        value = m.group(0)
+        if _norm(value) in plain or value in source or value in out:
+            continue
+        out.append(value)
+    return out
+
+
+# An answer that says the documents do not hold the answer (R4): "The documents do not say",
+# "I don't have information about ...", "No information about ... is mentioned".
+_NOT_FOUND = re.compile(
+    r"(?i)\b(?:documents?|passages?|sources?|files?|texts?)\b[^.!?\n]{0,60}?\b(?:do|does|did)"
+    r"(?:\s+not|n['’]t)\s+(?:say|mention|contain|include|state|specify|hold|have|give|provide|"
+    r"cover|talk|list|refer)"
+    r"|\b(?:i|we)\s+(?:do\s+not|don['’]t)\s+have\s+(?:any\s+)?(?:information|details|data)"
+    r"|\bno\s+(?:information|mention|details)\b[^.!?\n]{0,80}?\b(?:found|given|mentioned|"
+    r"provided|available|in\s+the\s+(?:documents?|passages?|sources?))"
+    r"|\bnot\s+(?:mentioned|found|stated|covered)\s+in\s+(?:the|your|any)\s+(?:documents?|"
+    r"passages?|sources?|files?)"
+    r"|\bnone\s+of\s+(?:them|these|those|the\s+(?:documents?|passages?|sources?|files?))\b"
+)
+
+
+def not_found(answer: str) -> bool:
+    """The answer says the documents do not hold what was asked, and gives nothing from them: its
+    first sentence says so and no later sentence cites a passage for something it holds (one that
+    says what they do not hold, "none of them mention prices [1]", gives nothing from them). Its
+    passages were searched, not used, so they are not shown as its sources (found in QA)."""
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n+", answer.strip()) if s.strip()]
+    if not sentences or not _NOT_FOUND.search(sentences[0]):
+        return False
+    # A "sentence" of passage numbers only ("... do not say. [1][2][3]") belongs to the one before.
+    rest = [s for s in sentences[1:] if _CITE.sub("", s).strip(" ;,.")]
+    return not any(_CITE.search(s) and not _NOT_FOUND.search(s) for s in rest)
 
 
 # A place, not a figure: "Slide 3", "page 4", "row 12", "Q2".

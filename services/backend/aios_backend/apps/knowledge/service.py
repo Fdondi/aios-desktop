@@ -43,7 +43,8 @@ BATCH = 100  # files copied in one transaction (spec: "read 100 files at a time"
 # The stages shown beside every file (spec section 02, F10). The names are fixed by the spec.
 WAITING, READING, READY, FAILED = "waiting", "reading", "ready", "failed"
 # 2: headings, sheets and rows kept (B3, F5). 3: no template dates as a document's own date.
-TEXT_FORMAT = 3
+# 4: each spreadsheet row says which value is in which column (found in QA).
+TEXT_FORMAT = 4
 _PLACES_CHANGED = ("Word", "Excel", "Table", "PowerPoint")
 # Files Windows, macOS and Office leave about that nobody means to add.
 JUNK = {"desktop.ini", "thumbs.db", ".ds_store"}
