@@ -156,6 +156,21 @@ def test_r12_one_switch_turns_automatic_use_off(
     assert chosen["knowledge"]["kind"] == "chosen" and chosen["knowledge"]["used"] is True
 
 
+def test_found_in_testing_activity_records_an_answer_from_chosen_files_as_chosen(
+    app_client: TestClient, library: dict[str, str], db: Database
+) -> None:
+    """Found in testing: Activity said "Answered from 2 documents in your secure knowledge.
+    Searched 0 documents" for files the person chose."""
+    conv = conversation(app_client)
+    app_client.post(
+        f"/conversations/{conv}/messages",
+        json={"text": "And the price?", "knowledge_ids": [library["Supply contract.txt"]]},
+    )
+    with db.session() as s:
+        row = s.scalars(select(EvidenceOutbox).where(EvidenceOutbox.type == "knowledge_used")).one()
+    assert json.loads(row.body)["kind"] == "chosen"
+
+
 # ------------------------------------------------------------------ R7, F7, C3, T5
 def test_f7_find_lists_files_with_their_dates_and_asks_no_model(
     app_client: TestClient, library: dict[str, str], model: FakeAnswers

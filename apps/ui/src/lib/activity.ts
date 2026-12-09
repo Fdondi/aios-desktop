@@ -198,7 +198,8 @@ export function describeEvent(e: EvidenceEvent, l: ActivityLookups): ActivityLin
         summarise: 'Summarised your secure knowledge',
         chosen: `Answered from ${pluralise(docs, 'document')} you chose`,
       }
-      const what = `${how[String(p.kind)] ?? 'Used your secure knowledge'}. Searched ${pluralise(searched, 'document')}, on this computer`
+      // Chosen files are read, not searched for: no "Searched 0 documents" (found in testing).
+      const what = p.kind === 'chosen' ? `${how.chosen}, on this computer` : `${how[String(p.kind)] ?? 'Used your secure knowledge'}. Searched ${pluralise(searched, 'document')}, on this computer`
       return { ...base, kind: 'knowledge', who: 'AIOS', what }
     }
     case 'knowledge_scope_changed':

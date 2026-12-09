@@ -384,7 +384,9 @@ function FilterChip({ selected, count, onClick, children }: { selected: boolean;
 /* ---------------- A folder's worth of documents ---------------- */
 
 /** Column widths shared by the headings and every row, at widths where the columns show. */
-const COL = { kind: 'w-36', size: 'w-16', added: 'w-24', status: '@md:w-[7.5rem]' }
+// Status holds labels such as "Ready · reading in full 3/12" (found in testing: "Ready · summarised"
+// ran into the row's menu button at 7.5rem).
+const COL = { kind: 'w-36', size: 'w-16', added: 'w-24', status: '@md:w-[13rem]' }
 
 interface RowActions {
   onAsk: (doc: KnowledgeDoc) => void
@@ -568,7 +570,7 @@ function Status({ doc, drawn, className }: { doc: KnowledgeDoc; drawn: boolean; 
         </span>
       )}
       {doc.status === 'failed' && <AlertTriangle className="size-[18px] shrink-0" strokeWidth={1.75} aria-hidden />}
-      <span className="whitespace-nowrap @max-md:sr-only">{label}</span>
+      <span className="min-w-0 truncate whitespace-nowrap @max-md:sr-only" title={label}>{label}</span>
     </div>
   )
 }

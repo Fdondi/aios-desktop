@@ -399,7 +399,8 @@ def save(session: Session, message: Message, conv_project: str, conv_id: str, p:
     if not p.meta.get("used"):
         return
     body: dict[str, outbox.BodyValue] = {
-        "kind": p.kind.value,
+        # "chosen" for files the person chose, not the kind of question (found in testing).
+        "kind": str(p.meta.get("kind", p.kind.value)),
         "documents": len(p.meta.get("doc_ids", [])),
         "passages": len(p.sources),
         "searched": int(p.meta.get("searched", 0)),
