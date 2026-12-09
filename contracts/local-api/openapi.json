@@ -8866,7 +8866,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Download the pinned search model (98 MB) through the network door",
+        "summary": "Download the pinned search model (about 124 MB) through the network door",
         "tags": [
           "knowledge"
         ]

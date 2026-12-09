@@ -90,8 +90,15 @@ def cited(answer: str, count: int) -> list[int]:
     return out
 
 
+# A thousands separator: "," or "." (or ' and a space) before exactly three digits. Found in QA:
+# the answer's "4,800" was flagged though the source wrote "4.800".
+_THOUSANDS = re.compile(r"(?<=\d)[.,'’ ](?=\d{3}(?!\d))")
+
+
 def _norm(value: str) -> str:
-    return value.replace(",", "").replace(" ", "").rstrip(".%")
+    """A figure written one way for comparing: no thousands separators, a decimal point."""
+    plain = _THOUSANDS.sub("", value.replace(" ", "").rstrip(".%"))
+    return plain.replace(",", ".")
 
 
 def unsupported(answer: str, passages: Sequence[Found]) -> list[str]:

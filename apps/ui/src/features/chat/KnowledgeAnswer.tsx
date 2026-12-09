@@ -26,6 +26,11 @@ export function coverageLine(k: NonNullable<Message['knowledge']>): string | nul
   return parts.join(' ')
 }
 
+/** Documents offered under a normal answer: they seem to hold the answer, but were not used. */
+export function suggestionsOf(k: NonNullable<Message['knowledge']>): { doc_id: string; name: string }[] {
+  return k.kind === 'none' && !k.used ? (k.suggest ?? []) : []
+}
+
 /** While the answer is written: what was found, before the first word (F3, F4). */
 export function KnowledgeProgress({ message }: { message: Message }) {
   const k = message.knowledge
@@ -198,6 +203,19 @@ export function KnowledgeFooter({ message, isLast, generating, onAskAgainWith }:
       {sources.length > 0 && k.kind !== 'find' && <SourceList sources={sources} onRemove={canRemove ? (s) => onAskAgainWith(remaining(s)) : undefined} />}
 
       {k.reason === 'nothing_found' && <p className="text-xs leading-4.5 text-ink-soft">Not from your documents: nothing in My secure knowledge matched this question.</p>}
+
+      {isLast && !generating && suggestionsOf(k).length > 0 && (
+        // Normal chat, but documents seem to hold the answer (found in QA): asked again from them
+        // only when the person says so (B8).
+        <div className="flex flex-wrap items-center gap-1.5 text-xs leading-4.5 text-ink-soft">
+          <span>This may be in your documents:</span>
+          {suggestionsOf(k).map((s) => (
+            <Button key={s.doc_id} size="sm" variant="secondary" leading={<FileText className="size-3.5" />} onClick={() => onAskAgainWith([s.doc_id])}>
+              Answer from {s.name}
+            </Button>
+          ))}
+        </div>
+      )}
       {k.local_only && (
         <div className="flex flex-wrap items-center gap-2 text-xs leading-4.5 text-ink-soft">
           <span>Your documents are used only with the AI on this computer, so none were sent.</span>

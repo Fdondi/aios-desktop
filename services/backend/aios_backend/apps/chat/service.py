@@ -1276,6 +1276,8 @@ def _new_exchange(
     note, plan = _document_step(session, conv, info, text, knowledge_ids, mode, collection, history)
     if note:
         extra = _with_documents_note(extra, plan)
+    elif plan is not None and plan.rules:  # nothing found: what AIOS searched (no text)
+        extra = "\n\n".join(part for part in (plan.rules, extra) if part)
     asked = _ask_with_documents(note, text)
     reserve = count(asked) + (count(extra) if extra else 0)
     earlier = _fit_history(session, answers, info, conv, history, reserve=reserve, count=count)
@@ -1415,6 +1417,8 @@ def _again_context(
     )
     if note:
         extra = _with_documents_note(extra, plan)
+    elif plan is not None and plan.rules:  # nothing found: what AIOS searched (no text)
+        extra = "\n\n".join(part for part in (plan.rules, extra) if part)
     if last is not None:
         repo.clear_sources(session, last.id)
         last.knowledge = None
@@ -1916,6 +1920,9 @@ def _check_out(session: Session, check: KnowledgeCheck, paused: bool) -> CheckOu
     head = (
         f"Checked {check.done} of {len(ids)} files; found something in {len(findings)}."
         if lines
+        # Found in QA: "Checked 0 of 0 files; nothing found yet." when no file matched.
+        else "No other file matches this question, so there was nothing more to check."
+        if not ids
         else f"Checked {check.done} of {len(ids)} files; nothing found yet."
     )
     return CheckOut(

@@ -658,7 +658,8 @@ export type Source = z.infer<typeof Source>;
  * adds later are kept as they are. */
 export const AnswerKnowledge = z
   .object({
-    kind: z.enum(["find", "answer", "summarise", "across", "chosen"]),
+    /** "none": normal chat, with documents that seem to hold the answer offered (`suggest`). */
+    kind: z.enum(["find", "answer", "summarise", "across", "chosen", "none"]),
     used: z.boolean().optional(),
     searched: z.number().int().optional(),
     total: z.number().int().optional(),
@@ -694,6 +695,8 @@ export const AnswerKnowledge = z
     summary_of: z.string().optional(),
     reading_in_full: z.boolean().optional(),
     unsupported: z.array(z.string()).optional(),
+    /** Normal chat, but these documents seem to hold the answer: "Answer from" each (found in QA). */
+    suggest: z.array(z.object({ doc_id: z.string(), name: z.string() })).optional(),
   })
   .passthrough();
 export type AnswerKnowledge = z.infer<typeof AnswerKnowledge>;

@@ -53,11 +53,42 @@ def words(question: str, extra_stop: Iterable[str] = ()) -> list[str]:
     return seen
 
 
+# Endings of plurals and other forms in English, Italian and German, tried longest first. Found in
+# QA: "List my contracts" found nothing beside "Supply contract.docx" (the index keeps whole
+# words, so "contracts" and "contract" were two words).
+_ENDINGS = ("ies", "es", "en", "s", "e", "i", "o", "a", "y")
+STEM_MIN = 4  # a stem keeps at least this many letters
+STEMMED_FROM = 5  # shorter words are searched as they are ("days", "plan")
+
+
+def light_stem(word: str) -> str:
+    """A word without its ending, the same for its singular and plural in English, Italian and
+    German ("contracts" and "contract", "contratti" and "contratto", "Verträge" and
+    "Verträgen"): at most two endings, never below ``STEM_MIN`` letters. Not a grammar: both
+    sides of a comparison go through it, so they only have to agree."""
+    w = word.lower()
+    if len(w) < STEMMED_FROM or w.isdigit():
+        return w
+    for _ in range(2):
+        for ending in _ENDINGS:
+            if w.endswith(ending) and len(w) - len(ending) >= STEM_MIN:
+                w = w[: -len(ending)]
+                break
+        else:
+            break
+    return w
+
+
 def match_query(question: str, extra_stop: Iterable[str] = ()) -> str | None:
     """The FTS5 query for a question: its words, each quoted, any of them may match. None when
-    the question has no word worth searching for (C12)."""
-    found = words(question, extra_stop)
-    return " OR ".join(f'"{w}"' for w in found) if found else None
+    the question has no word worth searching for (C12). A longer word is searched by its stem as
+    a prefix (``"contract"*``), so the singular finds the plural and the other way round."""
+    terms: list[str] = []
+    for w in words(question, extra_stop):
+        term = f'"{light_stem(w)}"*' if len(w) >= STEMMED_FROM and not w.isdigit() else f'"{w}"'
+        if term not in terms:
+            terms.append(term)
+    return " OR ".join(terms) if terms else None
 
 
 @dataclass(frozen=True)
@@ -74,8 +105,8 @@ class Doc:
     status: str = "ready"
 
     @property
-    def latest_key(self) -> tuple[datetime, tuple[int, ...]]:
-        return catalogue.latest_key(self.doc_date, self.file_date, self.version)
+    def latest_key(self) -> tuple[datetime, tuple[int, ...], int]:
+        return catalogue.latest_key(self.doc_date, self.file_date, self.version, self.name)
 
 
 @dataclass(frozen=True)
@@ -232,32 +263,42 @@ def named_scored(session: Session, question: str, where: Scope) -> list[tuple[fl
     rare each word is among the names."""
     asked_text = f" {_plain(question)} "
     asked = set(asked_text.split())
+    # Words of names and of the question are compared by their stems ("employees" names
+    # "Employee handbook"; found in QA).
+    asked_stems = {light_stem(w) for w in asked}
     docs = catalogue_docs(session, where, ready_only=False)
     words_of = {}
     df: dict[str, int] = {}
     for doc in docs:
         words = {w for w in _plain(catalogue.stem(doc.name)).split() if len(w) > 2}
         words_of[doc.id] = words - STOP_WORDS
-        for w in words_of[doc.id]:
-            df[w] = df.get(w, 0) + 1
+        for s in {light_stem(w) for w in words_of[doc.id]}:
+            df[s] = df.get(s, 0) + 1
     n = max(len(docs), 1)
     out: list[tuple[float, Doc]] = []
     for doc in docs:
         stem = _plain(catalogue.stem(doc.name))
         words = words_of[doc.id]
-        hit = [w for w in words if w in asked]
-        weight = sum(math.log(1 + n / df[w]) for w in hit)
+        stems = {light_stem(w) for w in words}
+        hit = [w for w in words if light_stem(w) in asked_stems]
+        hit_stems = {light_stem(w) for w in hit}
+        weight = sum(math.log(1 + n / df[s]) for s in hit_stems)
         # The kind of document in another language counts too, a little (tells a contract from
         # an invoice of the same supplier when only the supplier's name is shared).
         same_kind = (_kind_words(words) & _kind_words(asked)) - _kind_words(hit)
         weight += 0.5 * len(same_kind)
         if len(stem) >= 4 and f" {stem} " in asked_text:
             score = 100.0 + len(stem)
-        elif len(words) >= 2 and len(hit) == len(words):
+        elif len(stems) >= 2 and len(hit_stems) == len(stems):
             score = STRONG_NAME + weight
-        elif any(df[w] <= RARE and len(w) >= 4 and not w.isdigit() for w in hit):
+        elif any(
+            df[light_stem(w)] <= RARE and len(w) >= 4 and not w.isdigit() and not _kind_words([w])
+            for w in hit
+        ):
             # A rare word of the name and the kind of document ("the contract with Arvento")
-            # name the file as clearly as its whole name; a rare word alone does not.
+            # name the file as clearly as its whole name; a rare word alone does not. The kind
+            # of document itself is never the rare word (found in QA: "our policy on parental
+            # leave" asked whether "Backup policy" or "Travel policy" was meant).
             kind = bool(_kind_words(words) & _kind_words(asked))
             score = weight + (STRONG_NAME if kind else 0.0)
         else:
