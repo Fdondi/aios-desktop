@@ -76,6 +76,10 @@ class Conversation(Timestamps, Base):
     model_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     last_message_preview: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # True while AIOS may still choose the title (a new conversation the person did not name).
+    # False once the person renames it, once the local model has titled it, and for conversations
+    # from before automatic titles (their titles may have been typed: never replaced).
+    title_auto: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Fields this version does not understand, kept from an imported Project Package and written
     # back on export (MVP 9.5), plus the original classification source of an imported item.
     extensions: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
