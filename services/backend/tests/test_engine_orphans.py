@@ -115,25 +115,36 @@ def test_t11_real_orphan_left_by_a_crash_is_killed_on_linux(tmp_path: Path) -> N
     root = tmp_path / "llama"
     (root / "cpu").mkdir(parents=True)
     exe = root / "cpu" / EXE
-    exe.write_bytes(Path("/bin/sleep").read_bytes())
+    # Stand-in engine: a copy of the base Python interpreter under the engine's name. Not
+    # sleep: on newer Ubuntu releases sleep is a multi-call binary that exits when renamed.
+    base = Path(sys._base_executable).resolve()  # noqa: SLF001 - the real interpreter, not a venv shim
+    exe.write_bytes(base.read_bytes())
     exe.chmod(0o755)
+    env = {
+        **os.environ,
+        "PYTHONHOME": sys.base_prefix,
+        "LD_LIBRARY_PATH": f"{Path(sys.base_prefix) / 'lib'}:{os.environ.get('LD_LIBRARY_PATH', '')}",
+    }
     launcher = subprocess.run(  # noqa: S603 - test helper
         [
             sys.executable,
             "-c",
             "import subprocess, sys; "
-            f"p = subprocess.Popen([{str(exe)!r}, '120'], start_new_session=True, "
+            f"p = subprocess.Popen([{str(exe)!r}, '-c', 'import time; time.sleep(120)'], "
+            "start_new_session=True, "
             "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
             "print(p.pid)",
         ],
         capture_output=True,
         text=True,
         check=True,
+        env=env,
     )
     pid = int(launcher.stdout.strip())
     engine = psutil.Process(pid)
     try:
         time.sleep(0.5)  # the launcher has exited; the kernel has re-parented the engine
+        assert engine.is_running(), "the stand-in engine must still be running"
         adopter = engine.parent()
         if adopter is not None and adopter.pid != 1 and adopter.name() not in ("systemd", "init"):
             pytest.skip(

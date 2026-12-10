@@ -154,6 +154,7 @@ def test_b2_linux_data_folder_defaults_to_local_share(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Path.home() reads this one on Windows
     for value in (None, "", "relative/path"):  # unset, empty or relative: the XDG default
         if value is None:
             monkeypatch.delenv("XDG_DATA_HOME", raising=False)
@@ -348,7 +349,9 @@ def test_b6_linux_job_kills_its_children_on_close() -> None:
     assert proc.wait(10) is not None
 
 
-def test_b7_linux_orphans_are_adopted_by_init_or_the_users_systemd() -> None:
+def test_b7_linux_orphans_are_adopted_by_init_or_the_users_systemd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class Parent:
         def __init__(self, pid: int, name: str, uid: int) -> None:
             self.pid, self._name, self._uid = pid, name, uid
@@ -360,6 +363,8 @@ def test_b7_linux_orphans_are_adopted_by_init_or_the_users_systemd() -> None:
             return type("Uids", (), {"real": self._uid})()
 
     me = os.getuid() if hasattr(os, "getuid") else 1000
+    # The Linux platform asks os.getuid(), which Windows does not have; the test stands in for it.
+    monkeypatch.setattr(os, "getuid", lambda: me, raising=False)
     p = LinuxPlatform()
     assert p.is_orphan_parent(None)
     assert p.is_orphan_parent(Parent(1, "systemd", 0))  # type: ignore[arg-type]

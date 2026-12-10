@@ -5,6 +5,8 @@ package is built. The test machines prove the installed result (T1, T2, T13).
 """
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,11 +83,26 @@ def test_p7_removal_never_touches_the_data_folder_or_keys() -> None:
     assert re.search(r"^\s+remove \| purge\)", remove, re.M)
 
 
+def _is_executable(path: Path) -> bool:
+    """The executable bit as the package gets it. A Windows checkout has no such bit on disk, so
+    there the mode git records (100755) is the one that counts."""
+    if sys.platform != "win32":
+        return bool(path.stat().st_mode & 0o111)
+    out = subprocess.run(  # noqa: S603 - test helper, fixed arguments
+        ["git", "ls-files", "-s", "--", str(path)],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=ROOT,
+    ).stdout
+    return out.startswith("100755")
+
+
 def test_p9_the_verifier_runs_on_the_apps_own_runtime() -> None:
     script = (ROOT / "build" / "installer" / "aios-verify").read_text("utf-8")
     assert script.startswith("#!/bin/sh")
     assert "ELECTRON_RUN_AS_NODE=1" in script
     assert '"$HERE/../../aios" "$HERE/dist/cli.js"' in script
-    assert (ROOT / "build" / "installer" / "aios-verify").stat().st_mode & 0o111
+    assert _is_executable(ROOT / "build" / "installer" / "aios-verify")
     assert "to: verifier/aios-verify" in _section("linux")
     assert "to: verifier/aios-verify.cmd" in _section("win")
