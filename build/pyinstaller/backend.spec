@@ -31,6 +31,12 @@ for package in ("spacy", "thinc", "xx_ent_wiki_sm", "spacy_legacy", "spacy_logge
 a = Analysis(["../../services/backend/aios_backend/__main__.py"],
              pathex=["../../services/backend", "../../packages/py/aios-common/src"],
              hiddenimports=hidden, datas=datas, binaries=binaries)
+# Linux: HTTPS and hashing use the system's OpenSSL (libssl3t64, a dependency of the .deb), which
+# Ubuntu patches through apt; AIOS has no update check there (P6), so a bundled copy would never
+# get its fixes (ADR 0019). These are the Linux file names only: Windows has no system OpenSSL
+# and keeps its own DLLs. SQLCipher and cryptography carry their own crypto inside their wheels.
+SYSTEM_OPENSSL = {"libssl.so.3", "libcrypto.so.3"}
+a.binaries = [b for b in a.binaries if b[0].rsplit("/", 1)[-1] not in SYSTEM_OPENSSL]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, exclude_binaries=True, name="backend", console=False)
 coll = COLLECT(exe, a.binaries, a.datas, name="backend")

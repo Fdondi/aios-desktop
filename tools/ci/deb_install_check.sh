@@ -35,6 +35,23 @@ done < <(find "$app" -type f \( -perm -u+x -o -name '*.so' -o -name '*.so.*' \) 
 test -z "$missing" || { printf '%s' "$missing"; fail "libraries missing on this release (P2)"; }
 pass "every bundled program and library finds what it needs"
 
+# No OpenSSL of its own: Python's HTTPS and hashing load the system's libssl3, which Ubuntu
+# patches through apt (AIOS has no update check on Linux, P6; ADR 0019).
+bundled=$(find "$app/resources" \( -name 'libssl.so*' -o -name 'libcrypto.so*' \) -print)
+test -z "$bundled" || { echo "$bundled"; fail "the package carries its own OpenSSL"; }
+for program in backend evidence-writer; do
+  for module in _ssl _hashlib; do
+    f=$(find "$app/resources/$program/_internal" -name "$module.cpython-*.so" -print -quit)
+    test -n "$f" || fail "$program has no $module module"
+    out=$(ldd -r "$f" 2>&1 || true)
+    grep -qE 'libcrypto\.so\.3 => /(usr/)?lib/' <<<"$out" || fail "$program $module does not load the system's OpenSSL"
+    if grep -E 'not found|undefined symbol' <<<"$out" | grep -vE 'undefined symbol: _?Py'; then
+      fail "$program $module is missing OpenSSL symbols on this release"
+    fi
+  done
+done
+pass "backend and evidence writer use the system's OpenSSL"
+
 # The backend and the writer start on this release: a bad handshake is refused with code 2.
 for program in backend/backend evidence-writer/evidence-writer; do
   set +e

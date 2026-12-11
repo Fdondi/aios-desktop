@@ -54,7 +54,12 @@ def test_p2_the_package_declares_what_it_needs() -> None:
     for needed in ("libvulkan1", "util-linux", "libnss3", "libgbm1", "xdg-utils"):
         assert re.search(rf"^\s+- {re.escape(needed)}\b", deb, re.M), needed
     # The 24.04 and 26.04 names, with the old name as the alternative.
-    for renamed in ("libgtk-3-0t64 | libgtk-3-0", "libasound2t64 | libasound2"):
+    # libssl: HTTPS and hashing use the system's OpenSSL, which Ubuntu patches (ADR 0019).
+    for renamed in (
+        "libgtk-3-0t64 | libgtk-3-0",
+        "libasound2t64 | libasound2",
+        "libssl3t64 | libssl3",
+    ):
         assert renamed in deb, renamed
 
 

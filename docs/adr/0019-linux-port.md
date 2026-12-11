@@ -66,6 +66,18 @@ the process contract. Nothing in the rules is new: they are the Windows rules st
   `unconfined` and adds `userns` (the form Ubuntu uses for other Chromium programs), and it also sets
   `chrome-sandbox` to root 4755 for systems where user namespaces are not available at all. No
   `--no-sandbox`, no system-wide setting is changed, and removal takes the profile away again.
+- **OpenSSL from the system.** The backend and the evidence writer leave `libssl.so.3` and
+  `libcrypto.so.3` out of their bundles, and the `.deb` depends on `libssl3t64 | libssl3`. Python's
+  HTTPS and hashing then use the OpenSSL that Ubuntu patches through apt (3.0 on 24.04, 3.5 on
+  26.04). Reasons: AIOS has no update check on Linux (P6), so a bundled copy would get security
+  fixes only when the person installs a newer `.deb`; the backend uses it for all its internet
+  traffic (web search, cloud models, downloads); and the package already relies on system
+  libraries such as `libnss3`. The modules need only OpenSSL's 3.0.0 symbols, so a build on 24.04
+  loads both releases' OpenSSL; CI checks that the package carries no OpenSSL of its own and that
+  the modules load the system's. Windows has no system OpenSSL and keeps its own. SQLCipher and
+  `cryptography` still carry their own crypto inside their wheels (database encryption, Recovery
+  Package, evidence signing) on both OSes, so their versions are bumped when OpenSSL publishes a
+  fix that concerns them.
 - **Signature (P5).** Each release publishes the `.deb`, a `.sha256` file and a detached
   ASCII-armoured GPG signature from `release.yml`; the key comes from repository secrets and the job
   fails without it. The Linux key needs no certificate authority.
@@ -83,6 +95,8 @@ the process contract. Nothing in the rules is new: they are the Windows rules st
   (seen under WSL) is not cleaned up at start. On Ubuntu Desktop the adopter is the user's systemd.
 
 **Consequences.**
+- HTTPS behaves like the rest of the system on each release (OpenSSL 3.0 on 24.04, 3.5 on
+  26.04), so a server that only one of them accepts would show up as a difference between the two.
 - Windows behaves as before: its folder rules, environment, Job Object and models folder are
   unchanged; the new platform hooks default to the old behaviour.
 - A third OS follows the same checklist (`docs/platforms.md`).

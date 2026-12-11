@@ -107,6 +107,7 @@ deb:
     - libatspi2.0-0t64 | libatspi2.0-0
     - libuuid1
     - libsecret-1-0
+    - libssl3t64 | libssl3                     # HTTPS and hashing: the system's OpenSSL, patched by apt (ADR 0019)
     - xdg-utils
     - libvulkan1                               # the Vulkan loader for the GPU engines (B12)
     - util-linux                               # setpriv: children die with the backend (B6)

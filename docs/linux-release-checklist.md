@@ -91,6 +91,9 @@ security reviewer*) and the Linux rules added to IPC-32, IPC-50, IPC-52 and IPC-
 - **No keyring, no AIOS.** Without a keyring AIOS stops before writing anything (R3, exit code 5).
   A fallback that asks for an AIOS password was discussed and **not** built; it would change
   invariant 3 and R3.
+- **OpenSSL from the system.** HTTPS and hashing use Ubuntu's `libssl3`, patched through apt; the
+  package carries no OpenSSL of its own. SQLCipher and `cryptography` still bundle theirs: a fix
+  in OpenSSL that concerns them means a new AIOS release with the bumped wheels, on both OSes.
 - **Children die with the backend** through `setpriv --pdeathsig KILL`, all started from one
   long-lived thread. Orphans are recognised by their adopter: init, or the user's systemd.
 
