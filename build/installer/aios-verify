@@ -3,5 +3,5 @@
 # Runs on the Node.js runtime inside the AIOS program, so an auditor needs nothing else installed:
 #   /opt/AIOS/resources/verifier/aios-verify export.zip [more.zip] [--json]
 set -eu
-HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+HERE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 ELECTRON_RUN_AS_NODE=1 exec "$HERE/../../aios" "$HERE/dist/cli.js" "$@"

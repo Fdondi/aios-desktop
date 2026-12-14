@@ -12,6 +12,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq file >/dev/null  # for the check below, not needed by AIOS
 apt-get install -y -qq "$deb" >/dev/null || fail "apt could not install the package (P2)"
+# shellcheck disable=SC1091  # read on the machine under test, not part of this repo
 pass "one apt command installs aios on $(. /etc/os-release && echo "$PRETTY_NAME")"
 
 app=/opt/AIOS

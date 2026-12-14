@@ -2,6 +2,8 @@
 # AIOS .deb, after removal (P7). Removing the package never touches anyone's data folder
 # (~/.local/share/aios) or the keys in their login keyring; the tester guide says how to delete
 # them by hand. On an update (dpkg calls this with "upgrade") nothing is removed.
+# The single quotes are meant: the names in them are filled in when the package is built.
+# shellcheck disable=SC2016
 set -e
 
 case "$1" in

@@ -2,6 +2,8 @@
 # AIOS .deb, after install and after an update (AIOS for Linux Requirements v1.0, P1, P3).
 # electron-builder fills in ${executable} (aios) and ${sanitizedProductName} (AIOS).
 # Runs as root inside apt. It never reads or writes anyone's data folder (~/.local/share/aios).
+# The single quotes are meant: the names in them are filled in when the package is built.
+# shellcheck disable=SC2016,SC2154
 set -e
 
 APP='/opt/${sanitizedProductName}'
