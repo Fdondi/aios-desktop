@@ -33,6 +33,9 @@ Settings that cannot live in the repository. Do once, as an organisation owner o
 6. **Secrets (B-04, B-06).** Settings → Secrets and variables → Actions → New repository secret:
    `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AIOS_SIGN_ENDPOINT`,
    `AIOS_SIGN_ACCOUNT`, `AIOS_SIGN_PROFILE` (from A-01), and `AIOS_FEED_UPLOAD_CMD` (from A-05/B-06).
+   For Linux releases: `AIOS_GPG_PRIVATE_KEY` and `AIOS_GPG_PASSPHRASE`, and the repository
+   *variable* `AIOS_LINUX_RELEASE` ([linux-release-checklist.md](linux-release-checklist.md), 2.2
+   and 2.3).
    GitHub masks them in logs; never put them in files.
 7. **Actions.** Settings → Actions → General: allow GitHub Actions; workflow permissions "Read
    repository contents" (release.yml asks for `contents: write` itself).

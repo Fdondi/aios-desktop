@@ -11,6 +11,8 @@
 #   AIOS_GPG_PRIVATE_KEY (ASCII-armoured secret key), AIOS_GPG_PASSPHRASE.
 # Without them the job fails, so an unsigned package cannot be released by accident. No Linux
 # package leaves the team before the security review of the Linux rules (B14).
+# The Linux job is skipped unless the repository variable AIOS_LINUX_RELEASE is 'true'
+# (docs/linux-release-checklist.md, 2.3), so Windows releases stay green until Linux is set up.
 name: release
 
 on:
@@ -22,7 +24,22 @@ permissions:
   contents: write          # create the draft GitHub release
 
 jobs:
+  draft-release:                             # one draft per tag: the two builds only add files to it
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the draft GitHub release (kept if a re-run finds it)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "AIOS $GITHUB_REF_NAME" --notes "Signed build. SBOM attached."
+
   release-windows:
+    needs: [draft-release]
     timeout-minutes: 120
     runs-on: windows-latest
     env:
@@ -105,11 +122,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = @(Get-ChildItem apps/desktop/release/*.exe) + @(Get-Item apps/desktop/release/latest.yml) + @(Get-Item build/out/sbom/aios-sbom.cdx.json)
-          # The Linux job may have created the draft first: then add to it.
-          gh release create "$env:GITHUB_REF_NAME" --draft --title "AIOS $env:GITHUB_REF_NAME" --notes "Signed build. SBOM attached." @($files.FullName)
-          if ($LASTEXITCODE -ne 0) { gh release upload "$env:GITHUB_REF_NAME" @($files.FullName) --clobber }
+          gh release upload "$env:GITHUB_REF_NAME" @($files.FullName) --clobber
 
   release-linux:
+    needs: [draft-release]
+    if: vars.AIOS_LINUX_RELEASE == 'true'
     timeout-minutes: 120
     runs-on: ubuntu-24.04                    # P4: never ubuntu-latest, so the package also runs on 24.04
     env:
@@ -175,7 +192,4 @@ jobs:
         run: |
           files=(apps/desktop/release/aios_*_amd64.deb apps/desktop/release/aios_*_amd64.deb.sha256 \
                  apps/desktop/release/aios_*_amd64.deb.asc build/out/sbom/aios-linux-sbom.cdx.json)
-          # The Windows job may have created the draft first: then add to it.
-          gh release create "$GITHUB_REF_NAME" --draft --title "AIOS $GITHUB_REF_NAME" \
-            --notes "Signed build. SBOM attached." "${files[@]}" \
-            || gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber

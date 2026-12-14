@@ -32,6 +32,7 @@ change that names the supported Ubuntu releases renames three. Both are in the L
 
 | Remove | Add | Why |
 | --- | --- | --- |
+| `backend-linux-build` | — | `package-linux` builds and smoke-tests the backend, so the job is gone |
 | `llama-linux` | `llama-linux (cpu)`, `llama-linux (vulkan)` | The job is now a CPU/Vulkan matrix (both ship in the `.deb`). **Without this the Linux PR cannot merge.** |
 | `py-unit (ubuntu-latest)` | `py-unit (ubuntu-24.04)`, `py-unit (ubuntu-26.04)` | The supported releases are named, so the tests do not move to 28.04 when `ubuntu-latest` does |
 | `ts-unit (ubuntu-latest)` | `ts-unit (ubuntu-24.04)`, `ts-unit (ubuntu-26.04)` | Same |
@@ -58,6 +59,16 @@ names when they merge `main`, which the ruleset already requires.
    so an unsigned package cannot be released by accident.
 4. Publish the public key (`gpg --armor --export <fingerprint>`) and its full fingerprint on the
    page from 1.3.
+
+### 2.3 The Linux release switch
+
+`release.yml` skips `release-linux` unless the repository **variable** `AIOS_LINUX_RELEASE` is
+`true` (Settings → Secrets and variables → Actions → *Variables*), so Windows releases stay green
+while Linux is not set up.
+
+Turn it on once 2.2 and 3.1 are done, to build the release candidate for the test machines
+(section 5). Until sign-off (section 8), remove it again before tagging a Windows release, so no
+test package lands in that release.
 
 The Windows signing secrets (Azure Artifact Signing, A-01) are unchanged and listed at the top of
 `.github/workflows/release.yml`.
@@ -150,8 +161,9 @@ One PR, after the review approves. It touches:
 
 ## 7. The release
 
-1. Tag the version: `git tag vX.Y.Z && git push origin vX.Y.Z`. `release.yml` runs the Windows and
-   Linux jobs.
+1. Check that `AIOS_LINUX_RELEASE` is `true` (2.3), then tag the version:
+   `git tag vX.Y.Z && git push origin vX.Y.Z`. `release.yml` creates one draft release, then runs
+   the Windows and Linux jobs, which add their files to it.
 2. `release-linux` builds the engines, backend and package on `ubuntu-24.04`. It attaches four
    files to the draft GitHub release:
    - `aios_X.Y.Z_amd64.deb`
