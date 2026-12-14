@@ -16,6 +16,7 @@ import psutil
 
 if TYPE_CHECKING:
     from aios_common.platforms.network import NetworkReader
+    from aios_common.platforms.network_logs import NetworkLogs
 
 
 class UnsupportedPlatform(RuntimeError):
@@ -132,3 +133,11 @@ class Platform(ABC):
     def make_private_dir(self, path: Path) -> None:
         """Create the per-user data folder (and parents) so only this user can open it."""
         path.mkdir(parents=True, exist_ok=True)
+
+    def network_logs(self) -> "NetworkLogs":
+        """Network security version 2: administrator mode and the logs the OS itself writes
+        (failed sign-ins, the activity log), read without administrator
+        rights once the person approved. Base: none."""
+        from aios_common.platforms.network_logs import NetworkLogs
+
+        return NetworkLogs()

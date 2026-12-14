@@ -19,6 +19,7 @@ from aios_common.platforms.smbios import Memory, parse_memory
 
 if TYPE_CHECKING:
     from aios_common.platforms.network import NetworkReader
+    from aios_common.platforms.network_logs import NetworkLogs
 
 GIB = 1024**3
 CPU_KEY = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
@@ -89,6 +90,11 @@ class WindowsPlatform(Platform):
         installer (the backend is ``<install folder>/resources/backend/backend.exe``). The
         installer keeps this folder on update (build/installer/installer.nsh)."""
         return program.resolve().parents[2] / "models"
+
+    def network_logs(self) -> "NetworkLogs":
+        from aios_common.platforms.windows_network_logs import WindowsNetworkLogs
+
+        return WindowsNetworkLogs()
 
     def hardware(self, disk: Path) -> Hardware:
         disk.mkdir(parents=True, exist_ok=True)

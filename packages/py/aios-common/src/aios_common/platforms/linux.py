@@ -143,7 +143,7 @@ class LinuxPlatform(Platform):
         if parent is None or parent.pid == 1:
             return True
         try:
-            return parent.name() in ADOPTERS and parent.uids().real == os.getuid()
+            return parent.name() in ADOPTERS and parent.uids().real == os.getuid()  # type: ignore[attr-defined,unused-ignore]  # not on Windows
         except psutil.Error:
             return False
 
