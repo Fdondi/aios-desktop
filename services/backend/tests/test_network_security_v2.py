@@ -318,7 +318,7 @@ def test_f8_is_left_out_administrator_mode_does_not_touch_the_firewall() -> None
         assert never not in text, never
 
 
-def test_r11_the_activity_log_settings_record_nothing_about_files_and_make_no_lookups() -> None:
+def test_r11_the_activity_log_settings_as_shipped_record_no_file_and_make_no_lookups() -> None:
     xml = ADMIN_SCRIPT.with_name("network-sysmon.xml").read_text(encoding="ascii")
     assert "<DnsLookup>False</DnsLookup>" in xml and "<CheckRevocation>False" in xml
     for kind in ("FileCreate", "FileDelete", "ProcessCreate", "RegistryEvent", "ClipboardChange"):
@@ -358,12 +358,72 @@ def test_off_fails_while_a_change_is_still_in_place() -> None:
 
 def test_a_cleared_log_is_read_again_from_the_last_day() -> None:
     """A cleared log numbers its records from 1 again: reading from the old record number would
-    find nothing, unseen."""
+    find nothing, unseen. Caught when the newest record is below it, and also when the log filled
+    past it again before the next check (the record with that number was written at another
+    time). A log that overwrote records not read yet is read from its oldest, and says so."""
     text = LOGS_SCRIPT.read_text(encoding="ascii")
     events = text[text.index("function Events") : text.index("function Fields")]
-    assert "Get-WinEvent -LogName $log -MaxEvents 1" in events
-    assert "$newest[0].RecordId -ge [long]$after" in events
-    assert "timediff(@SystemTime) <= 86400000" in events
+    assert "$top.RecordId -lt [long]$after" in events
+    assert "$oldest[0].RecordId -gt [long]$after + 1" in events and '_lost"] = $true' in events
+    assert '"*[System[EventRecordID=$after]]"' in events
+    assert '(Stamp $last[0]) -ne "$at"' in events
+    assert events.count("timediff(@SystemTime) <= 86400000") == 3
+    read = text[text.index("function Read") :]
+    assert '$out["${name}_at"]' in read
+
+
+def test_the_read_position_moves_past_entries_that_do_not_match() -> None:
+    """Where the next read starts is the newest record checked, matching or not. Kept at the
+    last match, a log with no failed sign-ins for a while would fill and overwrite past it, and
+    every check would then say entries were lost. Only records up to the newest one seen when
+    the read began are read, so none written during the read is skipped."""
+    text = LOGS_SCRIPT.read_text(encoding="ascii")
+    read = text[text.index("function Read") : text.index("$out = [ordered]@{}")]
+    assert "$top = One $log '*'" in read
+    assert "$next = if ($cut) { $found[-1] } else { $top[0] }" in read
+    assert '$out["${name}_last"] = [string]$next.RecordId' in read
+    assert '$out["${name}_at"] = Stamp $next' in read
+    events = text[text.index("function Events") : text.index("function Fields")]
+    assert '$upTo = "EventRecordID <= $($top.RecordId)"' in events
+    assert "and $since and $upTo]]" in events
+    # "More" is only a read cut at the most entries; lost entries are their own answer.
+    assert '$out["${name}_more"] = $cut' in read
+
+
+def test_entries_a_full_log_deleted_before_they_were_read_are_said() -> None:
+    out = parse_logs(
+        {
+            "sign_ins": [],
+            "sign_ins_last": "900",
+            "sign_ins_lost": True,
+            "activity_log": [],
+            "activity_log_last": "77",
+            "activity_log_more": True,
+        },
+        {},
+    )
+    assert out.lost == ("sign_ins",) and out.more == ("activity_log",)
+
+
+def test_the_cursor_keeps_when_the_last_record_was_written() -> None:
+    out = parse_logs(
+        {
+            "sign_ins": [],
+            "sign_ins_last": "812",
+            "sign_ins_at": "134101992000000000",
+            "activity_log": [],
+            "activity_log_last": "77",
+            "activity_log_at": "",
+            "activity_log_more": True,
+        },
+        {"activity_log_at": "133"},
+    )
+    assert out.cursors == {
+        "sign_ins": "812",
+        "sign_ins_at": "134101992000000000",
+        "activity_log": "77",
+    }
+    assert out.more == ("activity_log",)
 
 
 def test_the_logs_script_reads_no_account_name() -> None:
@@ -460,6 +520,9 @@ def test_r1_administrator_mode_is_off_by_default_and_needs_the_skill_on(
         "sources": {},
         "busy": None,
         "problem": None,
+        "folders": [],
+        "folders_unread": [],
+        "folders_off": None,
     }
     assert client.post("/network-security/admin", json={"on": True}).json() == {
         "error": "skill_not_added"
@@ -513,6 +576,21 @@ def test_r2_one_approval_then_the_logs_are_read_with_each_check(
     programs = {p["name"]: p for p in history["programs"]}
     assert set(programs) == {"browser.exe", "updater.exe"}
     assert programs["updater.exe"]["destinations"][0]["names"] == ["updates.example"]
+
+
+def test_lost_entries_show_as_not_checked(client: TestClient, logs: FakeLogs) -> None:
+    client.post("/skills/network-security")
+    wait(client, lambda s: s["last_check"] is not None)
+    logs.reading = LogReading((), (), (), {"sign_ins": "900"}, lost=("sign_ins",))
+    client.post("/network-security/admin", json={"on": True})
+    state = wait(client, lambda s: idle(s) and s["admin"]["on"] and len(logs.reads) > 0)
+    assert {"part": "logs", "reason": "overwritten", "item": "sign_ins"} in state["last_check"][
+        "unchecked"
+    ]
+    logs.reading = LogReading((), (), (), {"sign_ins": "950"})
+    client.post("/network-security/check", json={})
+    state = wait(client, lambda s: idle(s) and len(logs.reads) > 1)
+    assert not any(u["reason"] == "overwritten" for u in state["last_check"]["unchecked"])
 
 
 def test_a_declined_approval_changes_nothing_and_says_so(

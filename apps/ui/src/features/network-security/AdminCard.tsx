@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/chips'
 import { Callout } from '@/components/ui/feedback'
 import { NumberedList, SettingPanel } from '@/features/settings/SettingRow'
+import { adminFolders } from './view'
 import { ADMIN_PROBLEM, ADMIN_PROMISE, ADMIN_TEXT, SOURCE_STATE } from './words'
 
 const N = platform.network
@@ -59,6 +60,10 @@ export function AdminCard({ skillOn }: { skillOn: boolean }) {
                 </li>
               )
             })}
+            <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3 text-sm leading-5">
+              <span className="text-ink">Folders watched for bursts of file changes</span>
+              <span className="text-ink-soft">{adminFolders(admin)}</span>
+            </li>
           </ul>
         ) : (
           <div className="px-0 py-1">

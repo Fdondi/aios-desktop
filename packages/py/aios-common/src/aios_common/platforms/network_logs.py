@@ -4,8 +4,9 @@ Version 1 reads what the computer shows right now. Version 2 also reads two logs
 (R2), once a person has approved administrator mode:
 
 * failed sign-ins to this computer (F7);
-* the activity log (Windows' Sysmon, F6): which program connected to which address, and the site
-  names it looked up.
+* the activity log (Windows' Sysmon): which program connected to which address, and the site
+  names it looked up (F6, F10), and which program made or deleted files in the person's Desktop,
+  Documents and Pictures folders (F9), as counts with no file names.
 
 Administrator mode is one approval for a few listed changes to the OS (``NetworkAdmin.turn_on``):
 the OS does the logging, and the collector reads the logs as a standard user with no keys (R9).
@@ -13,15 +14,17 @@ Switching it off puts back only what AIOS changed and clears no log of the OS or
 
 Like ``network``: nothing here goes online (R3), nothing read is logged (R4), and what could not be
 read is ``None`` with a reason (R6), never "nothing there". No record of who opened a file, and no
-account names: a failed sign-in keeps where it came from, never the name typed (R11).
+account names: a failed sign-in keeps where it came from, never the name typed (R11). A file
+change keeps which of the three folders it was in, never the file's name.
 """
 
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
+from aios_common.platforms.known_patterns import PatternCheck
 from aios_common.platforms.network import Place, Reason
 
 # Connections the firewall blocked (F8) are not read: Windows' firewall log leaves out most
@@ -41,6 +44,16 @@ AdminProblem = Literal[
     "timeout",  # no answer in time
 ]
 
+# The folders watched for bursts of file changes (F9), fixed when administrator mode is switched
+# on: the person's own Desktop, Documents and Pictures, wherever the OS keeps them.
+FolderKind = Literal["desktop", "documents", "pictures"]
+FOLDERS: tuple[FolderKind, ...] = ("desktop", "documents", "pictures")
+# Why no folder is watched although administrator mode is on: it was switched on before AIOS
+# watched folders ("update": switching it off and on again adds them), the activity log is not
+# read ("not_read"), or the organisation's own Sysmon runs, which AIOS reads and never changes
+# ("company").
+FoldersOff = Literal["update", "not_read", "company"]
+
 # Enough for 15 minutes of a busy computer; more is cut and said (``more``).
 MAX_EVENTS = 5_000
 MAX_TEXT = 1024
@@ -56,6 +69,8 @@ class FailedSignIn:
     workstation: str | None  # the name the other computer gave itself; may be anything
     place: Place | None  # None: this computer
     unknown_account: bool  # the name typed is not an account here (a guess)
+    # The log's own number for the entry: two sign-ins alike in every field still count twice.
+    record: int | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +97,33 @@ class Lookup:
 
 
 @dataclass(frozen=True)
+class FileChange:
+    """A program made (or overwrote) or deleted a file in a watched folder (the activity log,
+    events 11 and 26). Which file is never read past the script that reads the log."""
+
+    at: datetime
+    program_path: str | None
+    program_name: str
+    folder: FolderKind
+    change: Literal["made", "deleted"]
+    # The log's own number for the entry: two changes alike in every field still count twice.
+    record: int | None = None
+
+
+@dataclass(frozen=True)
+class PatternMatch:
+    """A connection or a lookup that a community rule matches (F10)."""
+
+    at: datetime
+    check: PatternCheck
+    program_path: str | None
+    program_name: str
+    site: str | None = None  # the name looked up, or the names that gave the address
+    address: str | None = None
+    port: int | None = None
+
+
+@dataclass(frozen=True)
 class LogUnchecked:
     source: Source
     reason: Reason
@@ -90,7 +132,8 @@ class LogUnchecked:
 @dataclass(frozen=True)
 class LogReading:
     """New entries since ``cursors`` was last given. A log that could not be read is ``None``
-    with its reason in ``unchecked``; ``more``: entries left out past ``MAX_EVENTS``."""
+    with its reason in ``unchecked``; ``more``: entries left out past ``MAX_EVENTS`` (read next
+    time); ``lost``: logs that overwrote entries before AIOS read them."""
 
     sign_ins: tuple[FailedSignIn, ...] | None
     contacts: tuple[Contact, ...] | None
@@ -98,6 +141,9 @@ class LogReading:
     cursors: dict[str, str] = field(default_factory=dict)
     unchecked: tuple[LogUnchecked, ...] = ()
     more: tuple[Source, ...] = ()
+    lost: tuple[Source, ...] = ()
+    # Made or deleted files in the watched folders; None: the activity log could not be read.
+    file_changes: tuple[FileChange, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +154,12 @@ class AdminState:
     on: bool
     sources: Mapping[Source, SourceState]
     since: datetime | None = None
+    # The folders watched for file changes, as found when it was switched on.
+    folders: tuple[FolderKind, ...] = ()
+    # Folders whose place could not be read when it was switched on: not watched.
+    folders_unread: tuple[FolderKind, ...] = ()
+    # Why no folder is watched at all, when that is not for want of reading their places.
+    folders_off: FoldersOff | None = None
 
 
 ADMIN_OFF = AdminState(False, {})
@@ -138,6 +190,16 @@ class NetworkLogs:
     def turn_off(self, stop: threading.Event) -> AdminState:
         """Put back only what AIOS changed. Needs the approval again."""
         raise AdminError("not_this_os")
+
+    def known_patterns(
+        self,
+        contacts: Iterable[Contact],
+        lookups: Iterable[Lookup],
+        names: Callable[[Contact], Sequence[str]],
+    ) -> list[PatternMatch]:
+        """The connections and lookups the community rules match (F10). ``names``: the site
+        names the same program looked up that gave a contact's address."""
+        return []
 
     def read(self, cursors: Mapping[str, str], stop: threading.Event) -> LogReading:
         return LogReading(

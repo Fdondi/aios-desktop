@@ -37,6 +37,9 @@ export const DOES_NOT_DO = [
   'It is not antivirus. It does not look for harmful programs, and they can hide from it.',
   'It is not DDoS protection. It blocks nothing. It only reads.',
   'It checks at intervals while AIOS is open, so a short connection between two checks can be missed. It reads connections a program makes, not the short messages some programs send without one.',
+  'It does not read what programs send. Most of it is encrypted, so it sees where a program connects, not what it says.',
+  'It sees only this computer, not the other devices on your network.',
+  'A harmful program running as administrator can switch off or clear the logs that administrator mode reads, and what happens while they are off is not seen.',
 ]
 
 /** The four things a check reads, in the order it reads them. */
@@ -63,6 +66,8 @@ export const SUBJECT_ART: Record<FindingSubject, string> = {
   firewall: ART.settings,
   share: ART.folder,
   sign_in: ART.lock,
+  files: ART.document,
+  pattern: ART.privacy,
 }
 
 export const PLACE: Record<NetworkPlace, string> = { internet: 'Internet', local_network: 'Your network' }
@@ -126,7 +131,7 @@ export function networkSummary({ on, snapshot, findings, checking, deleted }: { 
 
 /* ---------------- Version 2: administrator mode and history ---------------- */
 
-export const ADMIN_TEXT = `Reads two logs that ${platform.os} itself writes, so Network security can also flag failed sign-ins and keep each program's history. It needs one approval from an administrator for the changes below. AIOS still sends nothing out, and nothing of AIOS's runs as administrator.`
+export const ADMIN_TEXT = `Reads two logs that ${platform.os} itself writes, so Network security can also flag failed sign-ins, bursts of file changes in your main folders and known warning signs, and keep each program's history. It needs one approval from an administrator for the changes below. AIOS still sends nothing out, and nothing of AIOS's runs as administrator.`
 
 /** What the approval does not do, said next to the button. */
 export const ADMIN_PROMISE = `Switching off puts back only what AIOS changed. It clears no log of ${platform.os} or your organisation.`
