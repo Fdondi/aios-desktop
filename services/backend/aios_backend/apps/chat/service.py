@@ -1469,7 +1469,14 @@ def _files_used(session: Session, conv: Conversation, step: files.Step) -> None:
         actor="app",
         project_id=conv.project_id,
         conversation_id=conv.id,
-        body={"files": len(step.rows), "read": step.used, "local_only": step.local_only},
+        body={
+            "files": len(step.rows),
+            "read": step.used,
+            "local_only": step.local_only,
+            # R12: the question's ID; its message_files rows hold each file's ID and kind. An
+            # evidence body holds flat values only, never a list.
+            "message_id": next((r.message_id for r in step.rows if r.message_id), None),
+        },
     )
 
 

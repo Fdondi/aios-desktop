@@ -35,6 +35,12 @@ MISSING = "AIOS cannot find this file on this computer."
 MOVED = "AIOS cannot find this file any more. Add it in My secure knowledge."
 
 
+def kind_code(kind: str) -> str:
+    """The kind as an evidence body value: "Web page" -> "web_page". The outbox refuses a space
+    as content, so with the kind as it is shown, removing an html file failed."""
+    return kind.lower().replace(" ", "_")
+
+
 def out(f: ChatFile) -> ChatFileOut:
     return ChatFileOut(
         id=f.id,
@@ -119,13 +125,25 @@ def add(session: Session, conversation_id: str, paths: list[str]) -> AddChatFile
         repo.add(session, file)
         added.append(file)
         in_use += 1
-    if added or refused:
+    # R12: IDs, kind, size and counts; never a name, a path or any text. An evidence body holds
+    # flat values only, so each added file is its own event; the first also counts the refused.
+    bodies: list[dict[str, str | int | bool | None]] = [
+        {
+            "file_id": f.id,
+            "kind": kind_code(f.kind),
+            "size_bytes": f.size_bytes,
+            "files": 1,
+            "refused": len(refused) if i == 0 else 0,
+        }
+        for i, f in enumerate(added)
+    ] or ([{"files": 0, "refused": len(refused)}] if refused else [])
+    for body in bodies:
         repo.record_event(
             session,
             "file_added",
             project_id=conv.project_id,
             conversation_id=conversation_id,
-            body={"files": len(added), "refused": len(refused)},
+            body=body,
         )
     return AddChatFilesOut(files=[out(f) for f in added], refused=refused)
 
@@ -172,7 +190,7 @@ def remove(session: Session, conversation_id: str, file_id: str) -> None:
     file = repo.get(session, file_id)
     if file is None or file.conversation_id != conversation_id:
         raise not_found("file")
-    kind = file.kind
+    kind, size = file.kind, file.size_bytes
     conv = _conversation(session, conversation_id)
     repo.delete(session, file)
     repo.record_event(
@@ -180,7 +198,7 @@ def remove(session: Session, conversation_id: str, file_id: str) -> None:
         "file_removed",
         project_id=conv.project_id,
         conversation_id=conversation_id,
-        body={"file_id": file_id, "kind": kind.lower()},
+        body={"file_id": file_id, "kind": kind_code(kind), "size_bytes": size},  # R12
     )
 
 

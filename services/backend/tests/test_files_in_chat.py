@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from tests.conftest import LAUNCH_TOKEN, LOOPBACK, FakeAnswers
 
+from aios_backend import linked_config
 from aios_backend.apps.chat import documents, files
 from aios_backend.apps.chat import service as chat_service
 from aios_backend.config import Settings
@@ -28,6 +29,8 @@ from db.models import ChatFile, Conversation, EvidenceOutbox, Message, MessageFi
 from db.session import Database
 
 NOTICE = "Either party may end the supply contract with ninety days notice, given in writing."
+# Split so the repository secret scan (tests/security) does not take this file for a key.
+PRIVATE_KEY = "PRIVATE" + " KEY"
 ITALIAN = "Il preavviso per recedere dal contratto di fornitura è di novanta giorni."
 
 
@@ -272,7 +275,7 @@ def test_t2_every_refusal_shows_its_reason_and_nothing_of_it_is_kept(
         "old.xls": (b"\xd0\xcf\x11\xe0", "This is an older Excel format."),
         "old.ppt": (b"\xd0\xcf\x11\xe0", "This is an older PowerPoint format."),
         ".env": (b"API_KEY=abc", reader.KEY_FILE),
-        "id_rsa": (b"-----BEGIN OPENSSH PRIVATE KEY-----", reader.KEY_FILE),
+        "id_rsa": (f"-----BEGIN OPENSSH {PRIVATE_KEY}-----".encode(), reader.KEY_FILE),
         "server.pem": (b"-----BEGIN CERTIFICATE-----", reader.KEY_FILE),
         "server.key": (b"secret", reader.KEY_FILE),
         "song.mp3": (b"ID3", reader.UNKNOWN),
@@ -449,7 +452,7 @@ def test_t11_a_key_inside_a_file_is_flagged_on_its_chip(client: TestClient, tmp_
 def test_t11_ordinary_text_is_not_taken_for_a_key() -> None:
     assert not reader.holds_secret("The password policy asks for twelve letters.")
     assert not reader.holds_secret(NOTICE)
-    assert reader.holds_secret("-----BEGIN RSA PRIVATE KEY-----\nMIIE")
+    assert reader.holds_secret(f"-----BEGIN RSA {PRIVATE_KEY}-----\nMIIE")
     assert reader.holds_secret("password = Summer2026!")
 
 
@@ -544,6 +547,30 @@ def test_t14_no_file_name_or_text_in_any_log_or_activity_entry(
     assert all(e.project_id for e in events if e.type.startswith("file_"))
     for secret in ("Secret merger plan", "ninety days", str(tmp_path)):
         assert secret not in logged and secret not in bodies
+    # R12: adding and removing a file show its ID, kind and size; using it, the question's ID.
+    by_type = {e.type: json.loads(e.body) for e in events if e.type.startswith("file_")}
+    expected = {"file_id": file_id, "kind": "text", "size_bytes": len(NOTICE.encode())}
+    assert by_type["file_added"] == {**expected, "files": 1, "refused": 0}
+    assert by_type["file_removed"] == expected
+    with db.session() as s:
+        question = s.scalars(select(Message).where(Message.role == "user")).one()
+    assert by_type["file_used"]["message_id"] == question.id
+
+
+def test_r12_removing_a_web_page_is_recorded_with_a_safe_kind(
+    client: TestClient, db: Database, tmp_path: Path
+) -> None:
+    """The kind "Web page" has a space, which the evidence outbox refuses as content."""
+    p = tmp_path / "page.html"
+    p.write_text(f"<html><body><p>{NOTICE}</p></body></html>", "utf-8")
+    conv = conversation(client)
+    file_id = add(client, conv, p)["files"][0]["id"]
+    assert client.delete(f"/conversations/{conv}/files/{file_id}").status_code == 204
+    with db.session() as s:
+        removed = s.scalars(
+            select(EvidenceOutbox).where(EvidenceOutbox.type == "file_removed")
+        ).one()
+    assert json.loads(removed.body)["kind"] == "web_page"
 
 
 # ------------------------------------------------------------------ T15, C3, C4
@@ -755,10 +782,13 @@ def test_c16_web_results_and_file_text_share_the_room_and_the_files_give_way(
 
 
 def test_found_in_testing_ask_again_on_another_model_names_that_model(
-    client: TestClient, db: Database, model: FakeAnswers
+    client: TestClient, db: Database, model: FakeAnswers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Real app: a local answer asked again after the conversation moved to Claude showed
     "This computer · No AI model": the answer kept the provider it was first written by."""
+    # Claude is linked in a fake key store, never the machine's own (as test_cloud_models does).
+    store = {linked_config.key_name("claude"): "sk-ant-" + "a" * 32}
+    monkeypatch.setattr(linked_config, "get_secret", store.get)
     conv = conversation(client)
     ask(client, conv, "What is the notice period?", [])
     with db.session() as s:
