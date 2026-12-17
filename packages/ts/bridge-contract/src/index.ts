@@ -430,7 +430,7 @@ export const NetworkSnapshot = z.object({
   unchecked: z.array(
     z.object({
       part: NetworkPart,
-      reason: z.enum(["needs_administrator", "access_denied", "not_this_os", "timeout", "failed", "not_on"]),
+      reason: z.enum(["needs_administrator", "access_denied", "not_this_os", "timeout", "failed", "not_on", "overwritten"]),
       item: z.string().nullish(),
     }),
   ),
@@ -449,6 +449,35 @@ const NetworkBurst = z.object({
   unknown_accounts: z.number().int().optional(),
 });
 const NetworkSource = z.enum(["sign_ins", "activity_log"]);
+/** The folders watched for bursts of file changes (version 2, F9). */
+const NetworkFolder = z.enum(["desktop", "documents", "pictures"]);
+/** A folder_burst finding: one program's busiest stretch of file changes. Counts only, no file names. */
+const NetworkFileBurst = z.object({
+  program_name: z.string(),
+  program_path: z.string().nullable(),
+  folders: z.array(NetworkFolder),
+  made: z.number().int(),
+  deleted: z.number().int(),
+  count: z.number().int(),
+  started_at: z.string(),
+  ended_at: z.string(),
+  minutes: z.number().int(),
+});
+/** A known_pattern finding: the community rule (shown with its author) and what it matched first. */
+const NetworkPattern = z.object({
+  rule_id: z.string(),
+  title: z.string(),
+  author: z.string(),
+  url: z.string(),
+  level: z.string().nullish(),
+  group: z.enum(["remote_access", "file_sharing", "tor", "mining", "windows_tool", "odd_folder", "remote_desktop"]),
+  program_name: z.string(),
+  program_path: z.string().nullable(),
+  site: z.string().nullish(),
+  address: z.string().nullish(),
+  port: z.number().int().nullish(),
+  count: z.number().int().optional(),
+});
 /** Administrator mode (version 2): one approval for a few listed Windows changes. */
 export const NetworkAdmin = z.object({
   on: z.boolean(),
@@ -456,6 +485,11 @@ export const NetworkAdmin = z.object({
   sources: z.partialRecord(NetworkSource, z.enum(["ready", "not_available", "failed"])).optional(),
   busy: z.enum(["on", "off"]).nullish(),
   problem: z.enum(["declined", "not_this_os", "failed", "timeout"]).nullish(),
+  folders: z.array(NetworkFolder).optional(),
+  /** Folders whose place could not be read when it was switched on: not watched. */
+  folders_unread: z.array(NetworkFolder).optional(),
+  /** Why no folder is watched: switched on before this version, the activity log is not read, or the organisation's own Sysmon. */
+  folders_off: z.enum(["update", "not_read", "company"]).nullish(),
 });
 export type NetworkAdmin = z.infer<typeof NetworkAdmin>;
 /** Where each program connected over the last 14 days (version 2, F6). */
@@ -494,6 +528,8 @@ export const NetworkFinding = z.object({
     "share_unchecked",
     // Version 2, from the logs Windows writes (administrator mode).
     "failed_sign_ins",
+    "folder_burst",
+    "known_pattern",
   ]),
   label: z.enum(["new", "changed", "listening", "firewall_off", "unchecked"]),
   first_seen: z.string(),
@@ -506,6 +542,8 @@ export const NetworkFinding = z.object({
   share: NetworkShare.nullish(),
   /** failed_sign_ins: the busiest stretch seen from one place. */
   burst: NetworkBurst.nullish(),
+  file_burst: NetworkFileBurst.nullish(),
+  pattern: NetworkPattern.nullish(),
 });
 export type NetworkFinding = z.infer<typeof NetworkFinding>;
 export const NetworkState = z.object({
@@ -882,6 +920,8 @@ export const AnswerKnowledge = z
     passages: z.number().int().optional(),
     documents: z.number().int().optional(),
     files: z.number().int().optional(),
+    /** Files in a conversation (R11): the answer was written from this many files of it. */
+    from_files: z.number().int().optional(),
     covered: z.number().int().optional(),
     doc_ids: z.array(z.string()).optional(),
     reason: z.enum(["nothing_found", "still_indexing", "no_documents", "left_out"]).optional(),
@@ -978,8 +1018,46 @@ export const Message = z.object({
   sources: z.array(Source).optional(),
   /** This answer saved on its own to My secure knowledge (v1.1 F19): its saved result. */
   saved_doc_id: z.string().nullable().optional(),
+  /** Files in a conversation v1.0: on a question, the files it was asked with (F7) and what the
+   * answer was given from each (F8). A file removed since has no id (C19). */
+  files: z.array(z.lazy(() => MessageFile)).optional(),
 });
 export type Message = z.infer<typeof Message>;
+
+/** A file a question was asked with (Files in a conversation F7, F8). ``read``: "Read in full",
+ * "pages 7, 8 and 12 of 42", or why it was not used. */
+export const MessageFile = z.object({
+  file_id: z.string().nullable(),
+  name: z.string(),
+  kind: z.string(),
+  read: z.string(),
+});
+export type MessageFile = z.infer<typeof MessageFile>;
+
+/** A file added to a conversation (Files in a conversation v1.0, F3, F4). Only its text is kept,
+ * in the backend; the window gets the chip's details, never the text or where the file is. */
+export const ChatFile = z.object({
+  id: z.string(),
+  conversation_id: z.string(),
+  name: z.string(),
+  kind: z.string(),
+  size_bytes: z.number().int(),
+  pages: z.number().int().nullable(),
+  status: z.enum(["reading", "ready", "failed"]),
+  problem: z.string().nullable(),
+  has_secret: z.boolean(),
+  kept: z.boolean(),
+  added_at: z.string(),
+});
+export type ChatFile = z.infer<typeof ChatFile>;
+
+/** A file that was not added, with the reason in one sentence (C3, C4, section 03). */
+export const RefusedFile = z.object({ name: z.string(), reason: z.string() });
+export type RefusedFile = z.infer<typeof RefusedFile>;
+
+export const AddedChatFiles = z.object({ files: z.array(ChatFile), refused: z.array(RefusedFile) });
+export type AddedChatFiles = z.infer<typeof AddedChatFiles>;
+export const AttachmentIds = z.array(z.string().min(1).max(64)).max(10).optional();
 
 /** The searches the conversation's model suggests for a question, to check before any is sent. */
 export const SearchSuggestion = z.object({
@@ -1592,6 +1670,8 @@ export interface AiosBridge {
       sendOnce?: string[],
       mode?: KnowledgeMode,
       searchId?: string,
+      /** Files in a conversation (B10): the files of this conversation that go with it. */
+      attachmentIds?: string[],
     ): Promise<Exchange>;
     /** Ask the conversation's model what to search the web for. Nothing is searched yet. */
     searchSuggest(
@@ -1686,6 +1766,19 @@ export interface AiosBridge {
     setAdmin(on: boolean): Promise<NetworkState>;
     /** Where each program connected over the last 14 days. */
     history(): Promise<NetworkHistory>;
+  };
+  /** Files in a conversation v1.0: files added straight into a conversation. The text is read on
+   * this computer by the backend (R1). The window never passes a path of its own (B3): the picker
+   * runs in Electron main, and for a drop or a paste the preload works out the path. */
+  attachments: {
+    list(conversationId: string): Promise<ChatFile[]>;
+    /** The + button's Add files: the system dialog in Electron main; null when cancelled. */
+    pick(conversationId: string): Promise<AddedChatFiles | null>;
+    /** Dropped or pasted files (File objects from the event); the preload works out each path. */
+    add(conversationId: string, files: readonly object[]): Promise<AddedChatFiles>;
+    remove(conversationId: string, fileId: string): Promise<void>;
+    /** Also keep in My secure knowledge (F10): the library's own add, into Added one by one. */
+    keep(conversationId: string, fileId: string): Promise<ChatFile>;
   };
   /** My secure knowledge: documents copied into the encrypted store and read so the AI can use them. */
   knowledge: {

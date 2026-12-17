@@ -23,7 +23,8 @@ F11 waits for the skills sandbox.
      access list, the list before kept).
   3. Windows 11's built-in Sysmon is switched on with AIOS's settings
      (`network-sysmon.xml`, after sysmon-modular, MIT): connections and name lookups only, no
-     lookups of its own, nothing about files. If any Sysmon runs already (the company's), it is
+     lookups of its own, and (ADR 0021) files made or deleted in the person's Desktop, Documents
+     and Pictures only. If any Sysmon runs already (the company's), it is
      only read, never changed or removed. A Windows without it says "not in this version".
   4. The person's account gets read access to Sysmon's log.
 - **The record only administrators can make.** A normal user cannot make a key under
@@ -39,9 +40,16 @@ F11 waits for the skills sandbox.
   Microsoft Entra ID account (`S-1-12-1-…`).
 - **Nothing of ours as administrator (R9).** The script ends when the changes are made: no
   service, task or driver. The collector reads the logs as the person, through
-  `network-logs.ps1` (Security 4625; Sysmon 3 and 22, from the record after the last one read).
+  `network-logs.ps1` (Security 4625; Sysmon 3 and 22, from the record after the last one checked,
+  up to the newest record when the read began). Where the next read starts is the newest record
+  checked, whether or not it matched: kept at the last match, a log with no failed sign-ins for a
+  while would fill past it and every check would say entries were lost.
   A cleared log numbers its records from 1 again: when its newest record is below where AIOS
-  read up to, it is read again from the last day, so reading never stops unseen.
+  read up to, or the record with that number was written at another time than the one AIOS read
+  (cleared, and filled past it before the next check), it is read again from the last day, so
+  reading never stops unseen. A log that filled up and overwrote records AIOS had not read yet is
+  read from its oldest record, and the check lists that log under "Could not check" (some
+  entries were deleted before AIOS read them).
   The scripts run with `-File` and
   `-ExecutionPolicy Bypass`, like version 1's (AllSigned would ask whether to trust the publisher,
   which a non-interactive run cannot answer). A program that could change the script on the disk
@@ -87,7 +95,7 @@ F11 waits for the skills sandbox.
   alone. Administrator mode therefore does not touch the firewall.
 - **People are not watched (R11).** No account name is read or kept: a failed sign-in keeps how it
   was tried, from where, the name the other computer gave itself, and whether the name typed is an
-  account here. Nothing about files is logged.
+  account here. Nothing about files is kept (ADR 0021: counts only, for three folders).
 - **Words.** The backend sends codes and data; the UI words them (`features/network-security/`),
   and Windows' names are in `lib/platform.ts`. The model gets a burst's count and length, not when
   it was.
@@ -104,8 +112,38 @@ F11 waits for the skills sandbox.
 - Run on a Windows 11 VM (step 1 of the proposal): build 26300 has built-in Sysmon, it installs
   without a restart, the access entries are enough to read both logs as the person, and switching
   off put every setting back as it was.
-- F9 (folder watch) needs Sysmon's file events for chosen folders, and a change of folders needs a
-  new approval: designed with F10 in the next part.
+- F9 (folder watch) and F10 (known warning signs) are in ADR 0021.
+
+**The proposal's decisions (D1–D4), as built.**
+- **D1, scope of version 2.0:** monitor and detect on this computer, F6 to F10. F8 is left out
+  (above, `arbaz07`, 2026-12-11). F9 watches fixed folders and F10 starts with the rules Sysmon 3
+  and 22 can feed (ADR 0021, `arbaz07`, 2026-12-14).
+- **D2, administrator mode:** one approval, the four listed changes, no privileged service of
+  ours.
+- **D3, App X-ray as version 2.1:** not in this change. It waits for the skills sandbox.
+- **D4, licence rule:** what ships is permissive. Sysmon settings after sysmon-modular (MIT),
+  SigmaHQ rules (Detection Rule License 1.1, author kept with each rule and finding). pySigma
+  (LGPL-2.1) runs only at build time to turn the rules into checks and does not ship. No GPL code
+  inside AIOS, no AGPL. Licence texts are in `licenses/third-party/`.
+
+**Step 1 of the proposal (feasibility), on a Windows 11 VM (build 26300, 8 GB, 4 cores).**
+
+| What step 1 asks | Result |
+|---|---|
+| What Sysmon, the sign-in log and the firewall log give for F6–F10 | Sysmon 3 and 22: connections and site names per program (F6, F10). Edge looks up names itself, so its site names are missing. Security 4625: failed sign-ins with type and address (F7). Sysmon 11 and 26: files made and deleted in chosen folders (F9). Firewall log: unusable for F8 (above). |
+| One approval lets the collector read all logs, and what else that access opens | Yes, as the person. The access is the account's, so every program the person runs can read the Security log and the activity log too, including the activity log's file names. The screen says so. |
+| Sysmon makes no lookups of its own | Its DNS lookup is off in AIOS's settings (`sysmon -c`: "DNS lookup: disabled"). |
+| Switching off puts back only what AIOS changed | Yes. Auditing, both access lists and Sysmon are put back, the record and the temporary settings are gone, and a cleared Security log is read again. Off took seconds, except once about 3 minutes in `sysmon -u`. Not run on the VM: a company Sysmon (left alone by code, by comparing its rules to the hash AIOS recorded) and logging managed by group policy (shows under "Could not check"). |
+| Load and log size on an 8 GB computer | Not measured as a separate run. For F8, Security 5152 gave about 10 entries a minute when idle (about 14,000 a day, about 1 KB each) against a 20 MB Security log, which is why F8 was left out. |
+
+**Still not possible, and the screen says so** ("What this skill does not do", `words.ts`): it is
+not antivirus; it blocks nothing; it checks at intervals; it does not read what programs send
+(most of it is encrypted); it sees only this computer, not other devices; and a harmful program
+running as administrator can switch off or clear the logs administrator mode reads.
+
+**Before company computers or a pilot.** R11's legal notice is for company computers. AIOS is for
+personal use for now, so it is not shown yet. A signed helper or a per-machine install (above) is
+needed before any pilot.
 
 **Where.** `packages/py/aios-common/src/aios_common/platforms/network_logs.py`,
 `windows_network_logs.py`, `network-admin.ps1`, `network-logs.ps1`, `network-sysmon.xml`;

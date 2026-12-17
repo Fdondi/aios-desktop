@@ -6,7 +6,11 @@
   ``Changes``), which only administrators can make or change and everyone can read; switching off
   runs it again with "Off".
 * Reading, as a standard user (R9): failed sign-ins (Security log, 4625) and Sysmon's log (events
-  3 and 22) through ``network-logs.ps1``, from the record after the last one read.
+  3 and 22, and 11 and 26 for files in the watched folders) through ``network-logs.ps1``, from the
+  record after the last one read. The script gets the watched folders from the record and answers
+  with the folder a file was in, never the file's name.
+* Known attack patterns (F10): the community rules in ``windows-known-patterns.json`` (made at
+  build time by ``tools/sigma/gen_known_patterns.py``), compared with Sysmon's fields.
 
 Nothing is logged here: addresses and program names are Restricted data (R4).
 """
@@ -14,27 +18,34 @@ Nothing is logged here: addresses and program names are Restricted data (R4).
 import ctypes
 import json
 import os
+import re
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast, get_args
 
+from aios_common.platforms import known_patterns
 from aios_common.platforms.network import MAX_TEXT, place_of
 from aios_common.platforms.network_logs import (
+    FOLDERS,
     MAX_EVENTS,
     SOURCES,
     AdminError,
     AdminState,
     Contact,
     FailedSignIn,
+    FileChange,
+    FolderKind,
+    FoldersOff,
     LogReading,
     LogUnchecked,
     Lookup,
     NetworkLogs,
+    PatternMatch,
     Source,
     SourceState,
 )
@@ -43,6 +54,9 @@ from aios_common.platforms.windows_network import run_powershell
 HERE = Path(__file__).parent
 ADMIN_SCRIPT = HERE / "network-admin.ps1"
 LOGS_SCRIPT = HERE / "network-logs.ps1"
+PATTERNS = HERE / "windows-known-patterns.json"
+# A watched folder as the record keeps it: a full local path, nothing a pattern could widen.
+FOLDER_PATH = re.compile(r'^[A-Za-z]:\\[^\x00-\x1f<>"|?*%]{1,240}$')
 # The approval and the changes: enabling Sysmon can take minutes on a slow disk.
 ADMIN_TIMEOUT_S = 15 * 60
 _SOURCE_STATES = frozenset(get_args(SourceState))
@@ -82,7 +96,35 @@ def parse_state(raw: Any) -> AdminState:
     for source in SOURCES:
         value = found.get(source)
         sources[source] = cast(SourceState, value) if value in _SOURCE_STATES else "failed"
-    return AdminState(True, sources, _when(raw.get("at")))
+    folders = tuple(folder_paths(raw))
+    unread_raw = raw.get("folders_unread")
+    unread = tuple(kind for kind in FOLDERS if isinstance(unread_raw, list) and kind in unread_raw)
+    sysmon = raw.get("sysmon")
+    off: FoldersOff | None = None
+    if "folders" not in raw:
+        off = "update"  # written before AIOS watched folders
+    elif sources["activity_log"] != "ready":
+        off = "not_read"
+    elif not (isinstance(sysmon, dict) and sysmon.get("installed") is True):
+        off = "company"  # the organisation's Sysmon, read as it is
+    return AdminState(True, sources, _when(raw.get("at")), folders, unread, off)
+
+
+def _record(value: Any) -> int | None:
+    """The log's number for an entry (Sysmon and the Security log count from 1)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def folder_paths(raw: Any) -> dict[FolderKind, str]:
+    """The watched folders the record names, each a full local path; anything odd left out."""
+    found = raw.get("folders") if isinstance(raw, dict) else None
+    if not isinstance(found, dict):
+        return {}
+    return {
+        kind: found[kind]
+        for kind in FOLDERS
+        if isinstance(found.get(kind), str) and FOLDER_PATH.fullmatch(found[kind])
+    }
 
 
 def _when(value: Any) -> datetime | None:
@@ -115,6 +157,7 @@ def parse_logs(data: Mapping[str, Any], cursors: Mapping[str, str]) -> LogReadin
     out_cursors = dict(cursors)
     unchecked: list[LogUnchecked] = []
     more: list[Source] = []
+    lost: list[Source] = []
 
     sign_ins: tuple[FailedSignIn, ...] | None = None
     if "sign_ins_error" in data or not isinstance(data.get("sign_ins"), list | dict | None):
@@ -135,20 +178,25 @@ def parse_logs(data: Mapping[str, Any], cursors: Mapping[str, str]) -> LogReadin
                     _str(e.get("workstation")),
                     place,
                     e.get("unknown_account") is True,
+                    _record(e.get("record")),
                 )
             )
         sign_ins = tuple(found)
         _cursor(data, "sign_ins", out_cursors)
         if data.get("sign_ins_more") is True:
             more.append("sign_ins")
+        if data.get("sign_ins_lost") is True:
+            lost.append("sign_ins")
 
     contacts: tuple[Contact, ...] | None = None
     lookups: tuple[Lookup, ...] | None = None
+    file_changes: tuple[FileChange, ...] | None = None
     if "activity_log_error" in data:
         unchecked.append(LogUnchecked("activity_log", _reason(data.get("activity_log_error"))))
     else:
         c_found: list[Contact] = []
         l_found: list[Lookup] = []
+        f_found: list[FileChange] = []
         for e in _list(data.get("activity_log")):
             at = _when(e.get("at")) if isinstance(e, dict) else None
             if at is None:
@@ -164,11 +212,28 @@ def parse_logs(data: Mapping[str, Any], cursors: Mapping[str, str]) -> LogReadin
                 site = _str(e.get("name"))
                 if site:
                     l_found.append(Lookup(at, path, name, site, _addresses(e.get("results"))))
-        contacts, lookups = tuple(c_found), tuple(l_found)
+            elif e.get("kind") == "file":
+                folder, change = e.get("folder"), e.get("change")
+                if folder in FOLDERS and change in ("made", "deleted"):
+                    f_found.append(
+                        FileChange(at, path, name, folder, change, _record(e.get("record")))
+                    )
+        contacts, lookups, file_changes = tuple(c_found), tuple(l_found), tuple(f_found)
         _cursor(data, "activity_log", out_cursors)
         if data.get("activity_log_more") is True:
             more.append("activity_log")
-    return LogReading(sign_ins, contacts, lookups, out_cursors, tuple(unchecked), tuple(more))
+        if data.get("activity_log_lost") is True:
+            lost.append("activity_log")
+    return LogReading(
+        sign_ins,
+        contacts,
+        lookups,
+        out_cursors,
+        tuple(unchecked),
+        tuple(more),
+        tuple(lost),
+        file_changes,
+    )
 
 
 def _reason(value: Any) -> Any:
@@ -179,6 +244,12 @@ def _cursor(data: Mapping[str, Any], name: str, cursors: dict[str, str]) -> None
     last = data.get(f"{name}_last")
     if isinstance(last, str) and last.isdigit():
         cursors[name] = last
+        # When that record was written: a cleared log that filled past it again is told apart.
+        at = data.get(f"{name}_at")
+        if isinstance(at, str) and at.isdigit():
+            cursors[f"{name}_at"] = at
+        else:
+            cursors.pop(f"{name}_at", None)
 
 
 def _addresses(results: Any) -> tuple[str, ...]:
@@ -216,7 +287,8 @@ class WindowsNetworkLogs(NetworkLogs):
         return state
 
     def read(self, cursors: Mapping[str, str], stop: threading.Event) -> LogReading:
-        if not self.state().on:
+        record = read_record(self.key)
+        if not parse_state(record).on:
             return LogReading(
                 None,
                 None,
@@ -224,9 +296,13 @@ class WindowsNetworkLogs(NetworkLogs):
                 dict(cursors),
                 tuple(LogUnchecked(s, "not_on") for s in SOURCES),
             )
-        wanted = {k: v for k, v in cursors.items() if k in SOURCES}
+        wanted = {
+            k: v for k, v in cursors.items() if k in SOURCES or k.removesuffix("_at") in SOURCES
+        }
         raw, reason = run_powershell(
-            json.dumps({**wanted, "max": MAX_EVENTS}), stop, script=LOGS_SCRIPT
+            json.dumps({**wanted, "max": MAX_EVENTS, "folders": folder_paths(record)}),
+            stop,
+            script=LOGS_SCRIPT,
         )
         if raw is None:
             return LogReading(
@@ -237,6 +313,51 @@ class WindowsNetworkLogs(NetworkLogs):
                 tuple(LogUnchecked(s, reason) for s in SOURCES),
             )
         return parse_logs(raw, cursors)
+
+    def known_patterns(
+        self,
+        contacts: Iterable[Contact],
+        lookups: Iterable[Lookup],
+        names: Callable[[Contact], Sequence[str]],
+    ) -> list[PatternMatch]:
+        return match_patterns(known_patterns.load(PATTERNS), contacts, lookups, names)
+
+
+def match_patterns(
+    checks: Iterable[known_patterns.PatternCheck],
+    contacts: Iterable[Contact],
+    lookups: Iterable[Lookup],
+    names: Callable[[Contact], Sequence[str]],
+) -> list[PatternMatch]:
+    """Each contact and lookup against each rule, with Sysmon's own field names. Only
+    connections this computer started are read, so ``Initiated`` is always true."""
+    by_event: dict[str, list[known_patterns.PatternCheck]] = {"contact": [], "lookup": []}
+    for check in checks:
+        by_event[check.event].append(check)
+    out = []
+    for c in contacts:
+        sites = list(names(c))
+        fields: known_patterns.Fields = {
+            "Image": c.program_path,
+            "Initiated": "true",
+            "DestinationIp": c.address,
+            "DestinationPort": c.port,
+            "DestinationHostname": sites or None,
+        }
+        for check in by_event["contact"]:
+            if known_patterns.matches(check.match, fields):
+                site = ", ".join(sites[:3]) or None
+                out.append(
+                    PatternMatch(
+                        c.at, check, c.program_path, c.program_name, site, c.address, c.port
+                    )
+                )
+    for x in lookups:
+        fields = {"Image": x.program_path, "QueryName": x.name}
+        for check in by_event["lookup"]:
+            if known_patterns.matches(check.match, fields):
+                out.append(PatternMatch(x.at, check, x.program_path, x.program_name, x.name))
+    return out
 
 
 # ---- the approval ------------------------------------------------------------------------------
