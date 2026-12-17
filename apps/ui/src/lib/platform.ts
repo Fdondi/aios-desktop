@@ -220,6 +220,7 @@ const LINUX: PlatformText = {
       timeout: "Ubuntu did not answer in time. The next check tries again.",
       failed: "Ubuntu answered with an error. The next check tries again.",
       not_on: "AIOS for Ubuntu does not read this yet.",
+      overwritten: "Ubuntu overwrote the oldest entries before AIOS read them.",
     },
     // No administrator mode on Ubuntu: with no changes to approve, the screen leaves it out.
     admin: {
@@ -227,6 +228,18 @@ const LINUX: PlatformText = {
       changes: [],
       signInPage: "Settings › System › Users",
       everyProgram: "",
+      folders: { desktop: "Desktop", documents: "Documents", pictures: "Pictures" },
+      foldersOff: { update: "", not_read: "", company: "" },
+      foldersUnread: "",
+      patterns: {
+        remote_access: "",
+        file_sharing: "",
+        tor: "",
+        mining: "",
+        windows_tool: "",
+        odd_folder: "",
+        remote_desktop: "",
+      },
     },
   },
   manualUpdate:
