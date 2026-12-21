@@ -292,8 +292,11 @@ export function KnowledgeFooter({ message, isLast, generating, onAskAgainWith }:
 
       {coverage && (k.used || k.reason) && <p className="text-2xs leading-4 text-ink-50 tabular">{coverage}</p>}
 
-      {/* One a linked model wrote came from parts that were allowed to leave (C17). */}
-      {k.used && !k.linked && <SendAlong message={message} added={!!k.added} />}
+      {k.here && <p className="text-xs leading-4.5 text-ink-soft">Answered on this computer. Nothing was sent.</p>}
+
+      {/* One a linked model wrote came from parts that were allowed to leave (C17). One AIOS wrote
+          about the library holds file names, which never leave (R6). */}
+      {k.used && !k.linked && !k.here && <SendAlong message={message} added={!!k.added} />}
 
       {k.offer_check && !check && isLast && (
         <div className="flex flex-wrap items-center gap-2 text-xs leading-4.5 text-ink-soft">

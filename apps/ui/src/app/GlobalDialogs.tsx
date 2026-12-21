@@ -218,6 +218,11 @@ function AllowOnceDialog() {
       cancelLabel="Stay on this computer"
       onConfirm={() => answerAllowOnce(true)}
     >
+      {prompt?.why && (
+        <div className="mb-3">
+          <Callout tone="caution">{prompt.why}</Callout>
+        </div>
+      )}
       {conv?.web_search && !prompt?.again && searchService && (
         <div className="mb-3 rounded-lg border border-line bg-paper-raised px-3 py-2.5">
           <p className="text-sm font-medium text-ink">Search the web is on</p>

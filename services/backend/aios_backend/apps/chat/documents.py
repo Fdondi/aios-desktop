@@ -75,6 +75,11 @@ _SUMMARY = re.compile(
     re.IGNORECASE,
 )
 LIBRARY_MODEL = "aios-library"  # what writes an answer made by code (lists, summaries)
+# What a model off this computer reads in place of such an answer, so a follow-up makes sense.
+ANSWERED_HERE = (
+    "(AIOS answered this on the person's computer, from their own library. You do not see that "
+    "answer. If you need it, say so.)"
+)
 
 
 @dataclass
@@ -137,7 +142,52 @@ def marked(message: Message) -> bool:
     # "added": the person chose to send this answer to the other model too (R3). "from_files": an
     # answer the local AI wrote from files of the conversation (Files in a conversation R11).
     written = bool(meta.get("used") or meta.get("from_files"))
-    return written and not meta.get("added") and not meta.get("linked")
+    return answered_here(message) or written and not meta.get("added") and not meta.get("linked")
+
+
+def answered_here(message: Message) -> bool:
+    """AIOS answered it itself while the conversation was on a linked model (F8). It holds file
+    names, so it stays here, whatever the person chooses (R6)."""
+    return bool(_meta(message).get("here"))
+
+
+def as_sent(message: Message) -> Message | None:
+    """An earlier message as a model off this computer gets it; None when it stays here (R3). A
+    copy: what is stored and shown does not change."""
+    content = message.content
+    if marked(message):
+        if message.model_id != LIBRARY_MODEL:
+            return None
+        content = ANSWERED_HERE
+    elif _meta(message).get("linked"):  # [1] is another passage in the next question (B8)
+        content = library_answers.without_cites(content)
+    return Message(id=message.id, role=message.role, content=content, status=message.status)
+
+
+def sent_docs(history: list[Message]) -> list[str]:
+    """The documents whose parts went to a linked model in this conversation, in order. From the
+    answers, so one removed since still counts and its number is not given to another (B8)."""
+    return [d for m in history if _meta(m).get("linked") for d in _source_docs(m)]
+
+
+def about_library(question: str, kind: Kind) -> bool:
+    """A question about the library itself: which documents, how many, what they hold together.
+    AIOS answers it by code, from the catalogue (R7)."""
+    return (
+        kind in (Kind.FIND, Kind.SUMMARISE)
+        or asks_access(question)
+        or asks_count(question)
+        or _only_points(question, kind)
+    )
+
+
+def _only_points(question: str, kind: Kind) -> bool:
+    """ "Could you read my documents?": nothing to look for but the documents themselves."""
+    return (
+        kind in (Kind.ANSWER, Kind.ACROSS)
+        and not search.words(respelled(question), _ONLY_ASKING)
+        and points_at_library(question)
+    )
 
 
 def asks_summary(question: str) -> bool:
@@ -245,13 +295,8 @@ def plan(
     if asks_count(question):  # a count comes from the catalogue, by code (R7)
         text = listing.count_text(session, where, cover)
         return Plan(Kind.SUMMARISE, written=text, meta={**meta, "kind": "summarise", "used": True})
-    if (
-        kind in (Kind.ANSWER, Kind.ACROSS)
-        and not search.words(respelled(question), _ONLY_ASKING)
-        and points_at_library(question)
-    ):
-        # "Could you read my documents?": nothing to look for but the documents themselves. One
-        # document: its summary; more: what the library holds.
+    if _only_points(question, kind):
+        # One document: its summary; more: what the library holds.
         ready = search.catalogue_docs(session, where)
         if len(ready) == 1:
             meta["kind"] = Kind.ANSWER.value

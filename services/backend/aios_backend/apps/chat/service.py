@@ -337,7 +337,8 @@ def _outgoing(
                 parts=masking.parts,
                 known=masking.known,
             )
-            if masking.shown is not None and masking_service.shown(masked) != masking.shown:
+            now = masking_service.shown(masked, masking.pages)
+            if masking.shown is not None and now != masking.shown:
                 log_event(log, "masking_not_as_shown")
                 raise AppError("prepare_again", 409)
             masked.new.update(
@@ -791,6 +792,33 @@ def _allow_once(session: Session, conv: Conversation, allowed: bool) -> None:
     )
 
 
+def _own_answer(
+    session: Session,
+    conv: Conversation,
+    info: ModelInfo,
+    question: str,
+    history: list[Message],
+    mode: str | None,
+    collection: str | None,
+    asked_with: bool,
+) -> documents.Plan | None:
+    """What AIOS answers itself in a conversation with a linked model: a question about the
+    library. Nothing leaves, so there is nothing to allow. ``asked_with``: the person chose
+    documents or files, or searched the web, for it; then it is about those (C8)."""
+    if conv.current_provider != "resource" or asked_with:
+        return None
+    budget = context_budget(info.context_length)
+    return linked_documents.library_answer(
+        session, info, question, mode, collection, history, budget
+    )
+
+
+def _where(conv: Conversation, info: ModelInfo) -> str:
+    """Where an answer is made: on this computer when code writes it (``LIBRARY_MODEL``),
+    whatever model the conversation is on."""
+    return "local" if info.model_id == documents.LIBRARY_MODEL else conv.current_provider
+
+
 def _prepared(
     conv: Conversation, prepared_id: str | None, question: str, send_once: list[str] | None
 ) -> linked_documents.Prepared | None:
@@ -804,9 +832,11 @@ def _prepared(
     return found
 
 
-def _begin(generations: Generations, conv: Conversation, message_id: str) -> Generation:
+def _begin(
+    generations: Generations, conv: Conversation, message_id: str, provider: str
+) -> Generation:
     try:
-        return generations.begin(conv.id, message_id, conv.current_provider)
+        return generations.begin(conv.id, message_id, provider)
     except Busy as exc:
         raise AppError("busy", 409) from exc
 
@@ -923,7 +953,7 @@ def _finish(
     assistant.model_id = info.model_id
     # Asked again after a move, the answer is the new model's (found in testing: a local answer
     # asked again on Claude kept "This computer" and showed "No AI model").
-    assistant.provider = conv.current_provider
+    assistant.provider = _where(conv, info)
     documents.check(session, assistant)  # B10: the sources it cites, figures not in them
     if usage is not None:
         assistant.prompt_tokens, assistant.completion_tokens = usage
@@ -947,7 +977,7 @@ def _finish(
         body={
             "conversation_id": conv.id,
             "message_id": assistant.id,
-            "provider": conv.current_provider,
+            "provider": assistant.provider,
             "model_id": evidence_model_id(info.model_id),
             "input_commitment": input_commitment,
             "output_commitment": output_commitment,
@@ -986,7 +1016,8 @@ def _generate(
     """Produce and store a whole answer in this request. Stop can end it early. ``asked``: the
     person's message (id, text), numbered first and recorded when it goes to a cloud model.
     ``producer``: what writes this answer when it is not ``answers`` (a list written by code)."""
-    generation = _begin(generations, conv, assistant.id)
+    provider = _where(conv, info)
+    generation = _begin(generations, conv, assistant.id, provider)
     result: MessageOut | None = None
     try:
         # Masked before anything is stored: if masking fails, the message is not kept or sent.
@@ -999,7 +1030,7 @@ def _generate(
             made=made,
             prepared=prepared,
         )
-        sent, masked = _outgoing(answers, conv.current_provider, context, masking)
+        sent, masked = _outgoing(answers, provider, context, masking)
         if asked is not None:
             _record_sent(session, conv, asked[0], masked, masking)
         assistant.status = "partial"  # what is left if the process stops mid-answer
@@ -1013,7 +1044,7 @@ def _generate(
             content, status, usage = _produce(
                 producer or answers,
                 info,
-                conv.current_provider,
+                provider,
                 sent,
                 generation,
                 _saver(save, generation),
@@ -1112,18 +1143,25 @@ def _after_summary(
 ) -> tuple[Summary | None, list[Message]]:
     """The latest summary and the usable messages it does not cover. For a model off this
     computer (``local`` False), answers written from documents stay behind, and so does a summary
-    made from them (whole-library spec R3, T15)."""
+    made from them (whole-library spec R3, T15); the rest is as ``documents.as_sent`` gives it."""
     usable = _usable(history)
     summary = repo.latest_summary(session, conv.id)
     if not local:
         ids = [m.id for m in usable]
+        # A linked model's summary never saw what AIOS answered here (``as_sent``): it is kept,
+        # or every later answer would pay for a new one.
+        seen_here = summary is not None and summary.provider == "local"
+
+        def stays(m: Message) -> bool:
+            return documents.marked(m) and (seen_here or not documents.answered_here(m))
+
         if summary is not None and summary.covers_until_message_id in ids:
             covered = usable[: ids.index(summary.covers_until_message_id) + 1]
-            if any(documents.marked(m) for m in covered):
+            if any(stays(m) for m in covered):
                 summary = None
-        elif summary is not None and any(documents.marked(m) for m in usable):
+        elif summary is not None and any(stays(m) for m in usable):
             summary = None
-        usable = [m for m in usable if not documents.marked(m)]
+        usable = [m for m in map(documents.as_sent, usable) if m is not None]
     if summary is None:
         return None, usable
     ids = [m.id for m in usable]
@@ -1611,17 +1649,22 @@ def _compose(
     results: str | None = None,
     fstep: files.Step | None = None,
     pick: linked_documents.Pick | None = None,
+    own: documents.Plan | None = None,
 ) -> Composed:
     """The request for a question: a new one, one asked again, or the preview of either. Nothing
     is stored. ``results``: the web pages for it, in front of it with any documents; ``fstep``:
     the files of the conversation it is asked with; while there are any, Auto does not also
-    search the library (C8). ``pick``: the parts of documents for a linked model."""
+    search the library (C8). ``pick``: the parts of documents for a linked model; ``own``: the
+    answer, when AIOS writes it itself (``_own_answer``)."""
     off = None if results else _search_off_note(session, conv)
     extra = "\n\n".join(n for n in (_skills_note(session), off) if n)
     opened = None
     if pick is not None:
-        opened = linked_documents.open_(session, conv, pick, fstep.given if fstep else [])
+        given = fstep.given if fstep else []
+        opened = linked_documents.open_(session, conv, pick, given, history)
         note, plan = "".join(p.text for p in opened.parts), opened.plan
+    elif own is not None:
+        note, plan = None, own
     elif fstep is not None and not knowledge_ids:
         note, plan = None, None  # C8: the files answer it; the library is not searched too
     else:
@@ -1663,6 +1706,7 @@ def _new_exchange(
     results: str | None = None,
     attachment_ids: list[str] | None = None,
     pick: linked_documents.Pick | None = None,
+    own: documents.Plan | None = None,
 ) -> tuple[Message, Message, Composed]:
     """Add the user's message and an empty answer; returns them with the request to send
     (``_compose``). ``attachment_ids``: the files of the conversation it is asked with."""
@@ -1683,10 +1727,11 @@ def _new_exchange(
         results=results,
         fstep=fstep,
         pick=pick,
+        own=own,
     )
     plan = made.plan
     position = repo.next_position(session, conv.id)
-    common = _message_common(conv, info)
+    common = _message_common(conv, documents.written_model(info) if own is not None else info)
     user = Message(
         id=_new_id(), position=position, role="user", content=text, status="complete", **common
     )
@@ -1740,7 +1785,7 @@ def _message_common(conv: Conversation, info: ModelInfo) -> dict[str, str]:
         "conversation_id": conv.id,
         "classification_effective": conv.classification_effective,
         "classification_source": conv.classification_source,
-        "provider": conv.current_provider,
+        "provider": _where(conv, info),
         "model_id": info.model_id,
     }
 
@@ -1771,7 +1816,11 @@ def send(
     conv = _conversation(session, conversation_id)
     clean = _clean(text)
     info = _ready_model(settings, answers, conv)
-    _allow_once(session, conv, allowed)
+    history = list(repo.messages(session, conv.id))
+    asked_with = bool(knowledge_ids or attachment_ids or search_id or prepared_id)
+    own = _own_answer(session, conv, info, clean, history, mode, collection, asked_with)
+    if own is None:
+        _allow_once(session, conv, allowed)
     assert answers is not None  # checked by _ready_model
     count = token_counter(answers, conv.current_provider, info.model_id)
     _check_size(session, conv, info, clean, count)
@@ -1797,6 +1846,7 @@ def send(
         results=results,
         attachment_ids=attachment_ids,
         pick=prepared.pick if prepared is not None else None,
+        own=own,
     )
     if found is not None:  # the answer keeps its words and the pages the AI was given (B8)
         kept = []
@@ -1807,7 +1857,6 @@ def send(
             kept.append(searching.Found(row.words, given[row.id], row.id))
         # The page text stays in memory for a while, so Ask again reads the same pages.
         searching.GIVEN.keep(assistant.id, kept)
-        searching.ROUNDS.end(found.id)
         session.flush()
     producer, made_by = _producer(answers, info, made.plan)
     assistant_out = _generate(
@@ -1825,6 +1874,8 @@ def send(
         made,
         prepared,
     )
+    if found is not None:  # only now: a request refused before it left is shown and sent again
+        searching.ROUNDS.end(found.id)
     return Exchange(user=message_out(session, [user])[0], assistant=assistant_out)
 
 
@@ -2155,6 +2206,7 @@ def _again_context(
     collection: str | None = None,
     results: str | None = None,
     pick: linked_documents.Pick | None = None,
+    own: documents.Plan | None = None,
 ) -> Composed:
     """The request for asking the last question again, made as for a new question
     (``_compose``), with the documents chosen in the composer (``knowledge_ids``) or the library
@@ -2179,6 +2231,7 @@ def _again_context(
         results=results,
         fstep=fstep,
         pick=pick,
+        own=own,
     )
     repo.clear_sources(session, last.id)
     last.knowledge = None
@@ -2215,7 +2268,6 @@ def _results_again(
             row.pages = json.dumps([{"title": p.title, "url": p.url} for p in given[row.id]])
             kept.append(searching.Found(row.words, given[row.id], row.id))
         searching.GIVEN.keep(last.id, kept)
-        searching.ROUNDS.end(new.id)
         session.flush()
         return results
     if not rows:
@@ -2227,6 +2279,10 @@ def _results_again(
         session.flush()
         return None
     return searching.note(found, _search_room(conv, info, len(found)))[0]
+
+
+def _had_files(session: Session, question: Message) -> bool:
+    return bool(repo.message_files(session, [question.id]).get(question.id))
 
 
 def _keep_previous_version(last: Message) -> None:
@@ -2255,16 +2311,32 @@ def regenerate(
     conv = _conversation(session, conversation_id)
     last, earlier = _regenerate_target(session, conv)
     info = _ready_model(settings, answers, conv)
-    _allow_once(session, conv, allowed)
+    question = earlier[-1]
+    asked_with = bool(knowledge_ids or search_id or prepared_id) or _had_files(session, question)
+    own = _own_answer(
+        session, conv, info, question.content, earlier[:-1], mode, collection, asked_with
+    )
+    if own is None:
+        _allow_once(session, conv, allowed)
     assert answers is not None
     if generations.busy():
         raise AppError("busy", 409)
-    question = earlier[-1]
     prepared = _prepared(conv, prepared_id, question.content, send_once)
     results = _results_again(session, conv, info, last, search_id)
     pick = prepared.pick if prepared is not None else None
     made = _again_context(
-        session, answers, info, conv, earlier, knowledge_ids, last, mode, collection, results, pick
+        session,
+        answers,
+        info,
+        conv,
+        earlier,
+        knowledge_ids,
+        last,
+        mode,
+        collection,
+        results,
+        pick,
+        own,
     )
     producer, made_by = _producer(answers, info, made.plan)
     _keep_previous_version(last)
@@ -2283,6 +2355,8 @@ def regenerate(
         made,
         prepared,
     )
+    if search_id is not None:
+        searching.ROUNDS.end(search_id)
     return Exchange(user=None, assistant=assistant_out)
 
 
@@ -2407,7 +2481,11 @@ def stream_send(
         conv = _conversation(session, conversation_id)
         clean = _clean(text)
         info = _ready_model(settings, answers, conv)
-        _allow_once(session, conv, allowed)
+        history = list(repo.messages(session, conv.id))
+        asked_with = bool(knowledge_ids or attachment_ids or prepared_id)
+        own = _own_answer(session, conv, info, clean, history, mode, collection, asked_with)
+        if own is None:
+            _allow_once(session, conv, allowed)
         assert answers is not None
         count = token_counter(answers, conv.current_provider, info.model_id)
         _check_size(session, conv, info, clean, count)
@@ -2426,16 +2504,18 @@ def stream_send(
             collection,
             attachment_ids=attachment_ids,
             pick=prepared.pick if prepared is not None else None,
+            own=own,
         )
         producer, info = _producer(answers, info, made.plan)
         # Masked before anything is stored: if masking fails, nothing is kept or sent.
         masking = _policy(
             session, conv, answers, first=clean, send_once=send_once, made=made, prepared=prepared
         )
-        sent, masked = _outgoing(answers, conv.current_provider, made.context, masking)
+        provider = _where(conv, info)
+        sent, masked = _outgoing(answers, provider, made.context, masking)
         _record_sent(session, conv, user.id, masked, masking)
         assistant.status = "partial"  # what is left if the process stops mid-answer
-        generation = _begin(generations, conv, assistant.id)
+        generation = _begin(generations, conv, assistant.id, provider)
         try:
             session.commit()
             user_out = message_out(session, [user])[0]
@@ -2443,7 +2523,6 @@ def stream_send(
         except Exception:
             generations.end(generation)
             raise
-        provider = conv.current_provider
     started: dict[str, object] = {
         "user": user_out.model_dump(mode="json"),
         "assistant_id": assistant.id,
@@ -2484,11 +2563,18 @@ def stream_regenerate(
         conv = _conversation(session, conversation_id)
         last, earlier = _regenerate_target(session, conv)
         info = _ready_model(settings, answers, conv)
-        _allow_once(session, conv, allowed)
+        question = earlier[-1]
+        asked_with = bool(knowledge_ids or search_id or prepared_id) or _had_files(
+            session, question
+        )
+        own = _own_answer(
+            session, conv, info, question.content, earlier[:-1], mode, collection, asked_with
+        )
+        if own is None:
+            _allow_once(session, conv, allowed)
         assert answers is not None
         if generations.busy():
             raise AppError("busy", 409)
-        question = earlier[-1]
         prepared = _prepared(conv, prepared_id, question.content, send_once)
         results = _results_again(session, conv, info, last, search_id)
         pick = prepared.pick if prepared is not None else None
@@ -2504,6 +2590,7 @@ def stream_regenerate(
             collection,
             results,
             pick,
+            own,
         )
         producer, info = _producer(answers, info, made.plan)
         masking = _policy(
@@ -2515,9 +2602,12 @@ def stream_regenerate(
             made=made,
             prepared=prepared,
         )
-        sent, masked = _outgoing(answers, conv.current_provider, made.context, masking)
+        provider = _where(conv, info)
+        sent, masked = _outgoing(answers, provider, made.context, masking)
         _record_sent(session, conv, question.id, masked, masking)
-        generation = _begin(generations, conv, last.id)
+        if search_id is not None:
+            searching.ROUNDS.end(search_id)
+        generation = _begin(generations, conv, last.id, provider)
         try:
             _keep_previous_version(last)
             last.content, last.status = "", "partial"
@@ -2526,7 +2616,7 @@ def stream_regenerate(
         except Exception:
             generations.end(generation)
             raise
-        provider, assistant_id = conv.current_provider, last.id
+        assistant_id = last.id
     return _stream(
         db,
         answers,
@@ -2694,15 +2784,24 @@ def masking_preview(
     pick = None
     to_linked = conv.current_provider == "resource" and body.scope != "move"
     info = answers.model("resource", conv.model_id) if answers is not None and to_linked else None
-    if answers is not None and info is not None and _masking_rules.ENABLED:
+    if answers is not None and info is not None:
         history = list(repo.messages(session, conv.id))
         question, file_ids = (body.text or "").strip(), body.attachment_ids or []
+        asked = None
         if body.scope == "regenerate":
             _, earlier = _regenerate_target(session, conv)
             asked, history, question = earlier[-1], earlier[:-1], earlier[-1].content
-            pick = linked_documents.again(session, conv, asked.id)
             before = repo.message_files(session, [asked.id]).get(asked.id, [])
             file_ids = [r.file_id for r in before if r.file_id]
+        mode, collection = body.knowledge_mode, body.collection
+        asked_with = bool(body.knowledge_ids or file_ids)
+        if question and _own_answer(
+            session, conv, info, question, history, mode, collection, asked_with
+        ):
+            return masking_service.NOTHING.model_copy(update={"here": True})
+    if answers is not None and info is not None and _masking_rules.ENABLED:
+        if asked is not None:
+            pick = linked_documents.again(session, conv, asked.id)
         if pick is None and question and (body.knowledge_ids or not file_ids):  # C8
             pick = linked_documents.pick(
                 session,
@@ -2710,8 +2809,8 @@ def masking_preview(
                 info,
                 question,
                 body.knowledge_ids,
-                body.knowledge_mode,
-                body.collection,
+                mode,
+                collection,
                 history,
                 context_budget(info.context_length),
             )
@@ -2776,7 +2875,7 @@ def _prepare(
             conversation_id=conv.id,
             question=question,
             pick=pick,
-            shown=masking_service.shown(masked),
+            shown=masking_service.shown(masked, masking.pages),
             new=masked.new,
             send_once=tuple(send_once),
             health=tuple(health),

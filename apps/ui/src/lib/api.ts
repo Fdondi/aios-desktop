@@ -39,7 +39,7 @@ import {
 import { useStore } from './store'
 import { useExtras } from './extras'
 import { networkActions } from './networkSecurity'
-import { askAllowOnce, type AllowOnceAnswer } from './allowOnce'
+import { askAllowOnce, NOT_AS_SHOWN, type AllowOnceAnswer, type AskedAgain } from './allowOnce'
 import { searchFirst, searchesItself } from './webSearch'
 import { kindOf } from '@/data/knowledge'
 import type { KnowledgeMode } from '@/features/chat/knowledgeUse'
@@ -389,6 +389,7 @@ export const api = {
     /** ``review``: open the question on Review (the line under the message box). */
     /** ``mode``: Use my knowledge (Auto, Chosen files or Off). */
     /** ``attachmentIds``: the files of this conversation that go with it (Files in a conversation B10). */
+    /** ``askedAgain``: the last try was refused because it was no longer as shown. */
     send: async (
       id: string,
       text: string,
@@ -396,21 +397,22 @@ export const api = {
       review = false,
       mode?: KnowledgeMode,
       attachmentIds: string[] = [],
+      askedAgain?: AskedAgain,
     ): Promise<SendResult> => {
       // A linked cloud AI model asks every time ("Allow once"); nothing is sent until it is allowed.
       // The question says which private details will be hidden; if that check cannot be made,
       // nothing is asked and nothing is sent.
       const toResource = s().conversations.find((c) => c.id === id)?.current_provider === 'resource'
-      const answer: AllowOnceAnswer | 'failed' = toResource ? await askAllowOnce(id, false, text, review, { ids: knowledgeIds, mode, files: attachmentIds }) : { allowed: false, sendOnce: [] }
+      const answer: AllowOnceAnswer | 'failed' = toResource ? await askAllowOnce(id, false, text, review, { ids: knowledgeIds, mode, files: attachmentIds }, askedAgain?.why) : { allowed: false, sendOnce: [] }
       if (answer === 'failed') return { ok: false, reason: 'masking_failed', detail: 'Nothing was sent.' }
       // "Answer on this computer" (F11): the conversation comes back here, which never asks.
       const here = !!answer.here && (await api.conversations.moveBack(id))
       const allowed = answer.allowed
-      if (toResource && !allowed && !here) return { ok: false, reason: 'not_allowed', detail: 'Nothing was sent.' }
+      if (toResource && !allowed && !here && !answer.own) return { ok: false, reason: 'not_allowed', detail: 'Nothing was sent.' }
       // Search the web is on: the question is searched for first, each round checked (F3 to F6).
-      let searchId: string | undefined
+      let searchId = askedAgain?.searchId
       const conv = s().conversations.find((c) => c.id === id)
-      if (conv?.web_search && !searchesItself(conv, useExtras.getState().linkedResources)) {
+      if (!askedAgain && !answer.own && conv?.web_search && !searchesItself(conv, useExtras.getState().linkedResources)) {
         const searched = await searchFirst(id, text, allowed, answer.sendOnce, knowledgeIds)
         if (searched === 'cancelled') return { ok: false, reason: 'search_cancelled', detail: 'Nothing was sent.' }
         if ('error' in searched) return { ok: false, reason: searched.error === 'masking_failed' ? 'masking_failed' : 'error', detail: 'Nothing was sent.' }
@@ -458,7 +460,7 @@ export const api = {
           return { ok: false, reason: 'company_unreachable', detail: messageFor(err) }
         }
         if (code === 'masking_failed') return { ok: false, reason: 'masking_failed', detail: messageFor(err) }
-        if (code === 'prepare_again') reportFailure(err, 'Not sent')
+        if (NOT_AS_SHOWN.has(code)) return api.conversations.send(id, text, knowledgeIds, false, mode, attachmentIds, { why: messageFor(err), searchId })
         if (code && RESOURCE_REFUSALS.has(code)) {
           useStore.setState({ resourceRefusal: { conversation_id: id, code } })
           return { ok: false, reason: code as ResourceRefusal, detail: messageFor(err) }
@@ -477,24 +479,24 @@ export const api = {
         })
     },
     /** ``knowledgeIds``: the documents chosen in the composer, asked with again. */
-    regenerate: async (id: string, knowledgeIds: string[] = [], mode?: KnowledgeMode) => {
+    regenerate: async (id: string, knowledgeIds: string[] = [], mode?: KnowledgeMode, askedAgain?: AskedAgain): Promise<void> => {
       const toResource = s().conversations.find((c) => c.id === id)?.current_provider === 'resource'
-      const answer: AllowOnceAnswer | 'failed' = toResource ? await askAllowOnce(id, true, null, false, { ids: knowledgeIds, mode }) : { allowed: false, sendOnce: [] }
+      const answer: AllowOnceAnswer | 'failed' = toResource ? await askAllowOnce(id, true, null, false, { ids: knowledgeIds, mode }, askedAgain?.why) : { allowed: false, sendOnce: [] }
       if (answer === 'failed') {
         useStore.getState().toast({ kind: 'deny', title: 'Not asked again', description: 'AIOS could not check this message, so it did not send it. Nothing left this computer.' })
         return
       }
       const here = !!answer.here && (await api.conversations.moveBack(id))
       const allowed = answer.allowed
-      if (toResource && !allowed && !here) return
+      if (toResource && !allowed && !here && !answer.own) return
       // The answer used the web, but its page text is gone (the app was closed, or a day passed;
       // AIOS keeps it only in memory). With Search the web on, search again first, with the check.
-      let searchId: string | undefined
+      let searchId = askedAgain?.searchId
       const conv = s().conversations.find((c) => c.id === id)
       const mine = s().messages.filter((m) => m.conversation_id === id)
       const last = mine[mine.length - 1]
       const question = [...mine].reverse().find((m) => m.role === 'user')
-      if (conv?.web_search && last?.web && !last.web.pages_kept && question && s().settings.allow_web_search !== false && !searchesItself(conv, useExtras.getState().linkedResources)) {
+      if (!askedAgain && !answer.own && conv?.web_search && last?.web && !last.web.pages_kept && question && s().settings.allow_web_search !== false && !searchesItself(conv, useExtras.getState().linkedResources)) {
         const searched = await searchFirst(id, question.content, allowed, answer.sendOnce, knowledgeIds, true)
         if (searched === 'cancelled') return
         if ('error' in searched) {
@@ -522,6 +524,9 @@ export const api = {
           // The earlier answer is back (the backend took the new one back); say why above the box.
           await Promise.all([loadMessages(id), refreshEvents()]).catch(() => undefined)
           useStore.setState({ resourceRefusal: { conversation_id: id, code } })
+        } else if (NOT_AS_SHOWN.has(code)) {
+          await loadMessages(id).catch(() => undefined)
+          return api.conversations.regenerate(id, knowledgeIds, mode, { why: messageFor(err), searchId })
         } else {
           reportFailure(err, 'Not asked again')
         }

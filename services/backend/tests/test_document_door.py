@@ -2,6 +2,8 @@
 F8 to F14, B1, B7 to B14; R1 to R11, R15; tests T7 to T11, T13, T15 to T18, T20)."""
 
 import json
+import time
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -11,10 +13,22 @@ from tests.conftest import FakeAnswers
 from tests.test_document_finds import HANDOVER, LETTER, added, names, switch
 from tests.test_prompt_masking import _conversation, _on_claude, keystore, resources
 
-from aios_backend.apps.chat import linked_documents
+from aios_backend.apps.chat import documents as local_documents
+from aios_backend.apps.chat import linked_documents, searching
 from aios_backend.library import door
 from aios_backend.privacy import documents, rules
-from db.models import Conversation, EvidenceOutbox, MaskingPart, MaskingRecord, Project
+from aios_backend.websearch.client import Page
+from db.models import (
+    Conversation,
+    EvidenceOutbox,
+    KnowledgeDoc,
+    KnowledgeScope,
+    MaskingPart,
+    MaskingRecord,
+    Project,
+    Summary,
+    WebSearch,
+)
 from db.session import Database
 
 __all__ = ["keystore", "names", "resources"]  # fixtures
@@ -149,8 +163,61 @@ def test_ac_DM_B12_a_prepared_request_is_for_that_question_once_and_for_ten_minu
         monkeypatch.setattr(linked_documents, "PREPARED_SECONDS", -1.0)
     before = len(answers.calls)
     refused = send(api, to, text, prepared_id=prepared, **more)
-    assert (refused.status_code, refused.json()["error"]) == (409, "prepare_again")
+    # Two reasons, because the window says which one it was.
+    gone = change in ("conversation", "again", "old")
+    why = "prepare_expired" if gone else "prepare_again"
+    assert (refused.status_code, refused.json()["error"]) == (409, why)
     assert len(answers.calls) == before
+
+
+def kept_values(conv: str) -> str:
+    return repr(linked_documents.PREPARED._kept.get(conv))
+
+
+def test_ac_DM_section_06_the_real_values_leave_memory_after_ten_minutes(
+    api: TestClient, conv: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc_id = lease(api, tmp_path)
+    show(api, conv, knowledge_ids=[doc_id])
+    assert "Sara Bianchi" in kept_values(conv)
+    monkeypatch.setattr(linked_documents, "PREPARED_SECONDS", 0.05)
+    show(api, conv, knowledge_ids=[doc_id])  # and nobody asks anything after it
+    deadline = time.monotonic() + 5
+    while "Sara Bianchi" in kept_values(conv) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "Sara Bianchi" not in kept_values(conv)
+
+
+def test_ac_DM_section_06_a_refused_request_leaves_memory_at_once(
+    api: TestClient, conv: str, tmp_path: Path
+) -> None:
+    doc_id = lease(api, tmp_path)
+    prepared = show(api, conv, knowledge_ids=[doc_id])["prepared_id"]
+    assert send(api, conv, "Another question?", prepared_id=prepared).status_code == 409
+    assert "Sara Bianchi" not in kept_values(conv)
+
+
+def test_ac_DM_section_06_shown_again_it_goes_with_the_same_web_pages(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, db: Database
+) -> None:
+    """The person checked the searches and they ran: a request refused after that must not lose
+    their pages, or cost a second search."""
+    doc_id = lease(api, tmp_path)
+    found = searching.ROUNDS.start(conv, ASK)
+    with db.session() as s:
+        s.add(WebSearch(id="w1", service="brave", conversation_id=conv, words="x", pages="[]"))
+        s.commit()
+    found.found.append(searching.Found("x", [Page("T", "https://e.example", "Web text.")], "w1"))
+    prepared = show(api, conv, knowledge_ids=[doc_id])["prepared_id"]
+    body = {"value": "60 days", "hidden": True}  # the text is no longer what was shown
+    assert api.put(f"/knowledge/{doc_id}/private", json=body).status_code == 200
+    refused = send(api, conv, prepared_id=prepared, search_id=found.id)
+    assert (refused.status_code, refused.json()["error"]) == (409, "prepare_again")
+    assert answers.calls == []
+    prepared = show(api, conv, knowledge_ids=[doc_id])["prepared_id"]
+    assert send(api, conv, prepared_id=prepared, search_id=found.id).status_code == 200
+    assert "Web text." in request(answers) and "60 days" not in request(answers)
+    assert searching.ROUNDS.get(found.id, conv) is None  # sent: no longer kept
 
 
 def test_ac_DM_R7_a_placeholder_never_stands_for_two_people(
@@ -192,6 +259,46 @@ def _close(
         assert api.delete(f"/knowledge/{doc_id}").status_code == 204
 
 
+def test_ac_DM_R1_both_forms_of_the_gates_agree_on_every_state(
+    api: TestClient, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``refusals`` gives the reason for a document, ``may_leave`` is the query for all of them:
+    576 combinations of the states a document, its collection, the project and the organisation
+    can be in, and they never differ."""
+    now = documents.version()
+    states = list(
+        product(
+            (None, False, True),  # the collection: no row, off, on
+            ("ready", "reading"),
+            (None, "0/old", now),
+            (None, "password"),
+            (False, True),  # released
+            (False, True),  # kept
+        )
+    )
+    with db.session() as s:
+        for linked in (False, True):
+            s.add(KnowledgeScope(collection=str(linked), auto_use=True, linked_use=linked))
+        for n, (linked, status, detector, held, released, kept) in enumerate(states):
+            s.add(
+                KnowledgeDoc(
+                    id=f"d{n}", name="n", kind="Text", size_bytes=1, origin="o", data=b"",
+                    collection=str(linked), status=status, detector=detector, held=held,
+                    released=released, kept=kept,
+                )
+            )  # fmt: skip
+        s.flush()
+        ids = {f"d{n}" for n in range(len(states))}
+        compared = 0
+        for locked, restricted in product((False, True), (False, True)):
+            monkeypatch.setattr(rules, "documents_locked", lambda locked=locked: locked)
+            leave = door.may_leave(s, restricted)
+            assert leave == ids - door.refusals(s, ids, restricted).keys()
+            assert bool(leave) is not (locked or restricted)
+            compared += len(ids)
+        assert compared == 576
+
+
 GATES = ["collection_off", "kept", "locked", "unchecked", "restricted"]
 
 
@@ -214,6 +321,7 @@ def test_ac_DM_T8_a_closed_gate_keeps_the_document_here_and_says_why(
     assert auto["left_out"] == 1  # F13, C9
 
 
+@pytest.mark.parametrize("path", ["messages", "messages/stream"])
 @pytest.mark.parametrize("gate", [*GATES, "removed"])
 def test_ac_DM_T8_a_gate_that_closes_after_allow_once_stops_the_send(
     api: TestClient,
@@ -222,16 +330,16 @@ def test_ac_DM_T8_a_gate_that_closes_after_allow_once_stops_the_send(
     answers: FakeAnswers,
     close,  # noqa: ANN001
     gate: str,
+    path: str,
 ) -> None:
     doc_id = lease(api, tmp_path)
     prepared = show(api, conv, knowledge_ids=[doc_id])["prepared_id"]
     close(doc_id, gate)
-    for path in ("messages", "messages/stream"):
-        refused = api.post(
-            f"/conversations/{conv}/{path}",
-            json={"text": ASK, "allowed": True, "prepared_id": prepared},
-        )
-        assert (refused.status_code, refused.json()["error"]) == (409, "prepare_again")
+    refused = api.post(
+        f"/conversations/{conv}/{path}",
+        json={"text": ASK, "allowed": True, "prepared_id": prepared},
+    )
+    assert (refused.status_code, refused.json()["error"]) == (409, "prepare_again")
     assert answers.calls == [] and api.get(f"/conversations/{conv}/messages").json() == []
 
 
@@ -336,6 +444,141 @@ def test_ac_DM_C17_a_follow_up_does_not_send_the_earlier_parts(
     assert send(api, conv, "Thank you").status_code == 200
     assert "She has 60 days." not in request(answers)
     assert "[PERSON_1] has two months." in request(answers)  # the earlier answer, masked
+
+
+def test_ac_DM_B8_a_number_stands_for_one_document_in_the_whole_conversation(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers
+) -> None:
+    first = lease(api, tmp_path)
+    second = lease(api, tmp_path, "The oak desk costs 40 euro.", "prices.docx")
+    ask(api, conv, first)
+    assert "[1] Document 1, page 1" in request(answers)
+    ask(api, conv, second, "What does the desk cost?")
+    assert "[1] Document 2, page 1" in request(answers)
+    assert "Document 1, page 1" not in request(answers)
+    ask(api, conv, first)
+    assert "[1] Document 1, page 1" in request(answers)
+    # Removed, its number is not given to another document: earlier answers still say it.
+    assert api.delete(f"/knowledge/{second}").status_code == 204
+    third = lease(api, tmp_path, "The desk is 2 metres wide.", "sizes.docx")
+    ask(api, conv, third, "How wide is the desk?")
+    assert "[1] Document 3, page 1" in request(answers)
+    seen = show(api, conv, "", scope="regenerate")  # and asked again, it stays the same
+    assert [p["label"] for p in seen["parts"]] == ["Document 3, page 1"]
+
+
+def test_ac_DM_B8_passage_marks_of_an_earlier_answer_are_not_sent_again(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers
+) -> None:
+    """[1] is another passage in the next question. On screen the marks stay."""
+    doc_id = lease(api, tmp_path)
+    answers.text = "Two months [1]. Say so [1, 2]; list[1] is code."
+    done = ask(api, conv, doc_id)
+    assert "[1]" in done["assistant"]["content"]
+    assert send(api, conv, "Thank you").status_code == 200
+    earlier = answers.calls[-1]["messages"][-2]["content"]
+    assert earlier == "Two months. Say so; list[1] is code."
+
+
+# ------------------------------------------------------------------ the library itself (F8, R6)
+LIBRARY = [
+    "How many documents do I have in my library?",
+    "List my documents about notice",
+    "Summarise all my documents",
+]
+
+
+@pytest.mark.parametrize("question", LIBRARY)
+@pytest.mark.parametrize("path", ["messages", "messages/stream"])
+def test_ac_DM_F8_a_question_about_the_library_is_answered_here(
+    api: TestClient,
+    conv: str,
+    tmp_path: Path,
+    answers: FakeAnswers,
+    db: Database,
+    question: str,
+    path: str,
+) -> None:
+    doc_id = lease(api, tmp_path)
+    seen = show(api, conv, question, knowledge_mode="auto")
+    assert seen["here"] is True and seen["prepared_id"] is None
+    # Nothing leaves, so nothing is asked: it needs no Allow once.
+    body = {"text": question, "knowledge_mode": "auto"}
+    done = api.post(f"/conversations/{conv}/{path}", json=body)
+    assert done.status_code == 200, done.text
+    assert answers.calls == []
+    user, answer = api.get(f"/conversations/{conv}/messages").json()
+    assert (answer["provider"], answer["model_id"]) == ("local", local_documents.LIBRARY_MODEL)
+    assert user["provider"] == "local" and user["hidden"] is None and answer["cost"] is None
+    assert answer["status"] == "complete" and answer["content"]
+    with db.session() as s:
+        rows = s.scalars(select(EvidenceOutbox)).all()
+        assert [r.type for r in rows].count("disclosure_confirmed") == 1  # the move to Claude
+        done = [json.loads(r.body) for r in rows if r.type == "inference_completed"]
+        assert [d["provider"] for d in done] == ["local"]  # Activity: no linked model wrote it
+
+    # A follow-up: the model learns that it was answered here, never the answer (R6, C23).
+    ask(api, conv, doc_id, "Tell me more about the notice")
+    assert question in request(answers) and local_documents.ANSWERED_HERE in request(answers)
+    assert answer["content"] not in [m["content"] for m in answers.calls[-1]["messages"]]
+    assert "lease" not in request(answers)
+
+
+@pytest.mark.parametrize(("by", "kept"), [("resource", True), ("local", False)])
+def test_ac_DM_F8_a_linked_models_summary_is_kept_after_an_answer_from_here(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, db: Database,
+    by: str, kept: bool,
+) -> None:  # fmt: skip
+    """It was made without that answer, so it can be used again: a new one after every answer
+    would be paid for each time. One the local AI made may hold it, and stays here."""
+    lease(api, tmp_path)
+    body = {"text": LIBRARY[0], "knowledge_mode": "auto"}
+    done = api.post(f"/conversations/{conv}/messages", json=body).json()
+    with db.session() as s:
+        s.add(
+            Summary(
+                id="s1", conversation_id=conv, covers_until_message_id=done["assistant"]["id"],
+                content="They talked about the lease.", classification_effective="internal",
+                classification_source="project", model_id="m", provider=by,
+            )
+        )  # fmt: skip
+        s.commit()
+    assert send(api, conv, "Thank you").status_code == 200
+    assert ("They talked about the lease." in request(answers)) is kept
+
+
+def test_ac_DM_F8_asked_again_it_is_answered_here_again(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers
+) -> None:
+    lease(api, tmp_path)
+    body = {"text": LIBRARY[0], "knowledge_mode": "auto"}
+    assert api.post(f"/conversations/{conv}/messages", json=body).status_code == 200
+    assert show(api, conv, "", scope="regenerate", knowledge_mode="auto")["here"] is True
+    for path in ("regenerate", "regenerate/stream"):
+        again = api.post(f"/conversations/{conv}/{path}", json={"knowledge_mode": "auto"})
+        assert again.status_code == 200, again.text
+    assert answers.calls == []
+    assert api.get(f"/conversations/{conv}/messages").json()[-1]["provider"] == "local"
+
+
+@pytest.mark.parametrize(
+    ("question", "mode"),
+    [("Hello there", "auto"), (AUTO, "auto"), (LIBRARY[0], "off"), (LIBRARY[0], None)],
+)
+def test_ac_DM_T10_every_other_question_still_needs_allow_once(
+    api: TestClient,
+    conv: str,
+    tmp_path: Path,
+    answers: FakeAnswers,
+    question: str,
+    mode: str | None,
+) -> None:
+    lease(api, tmp_path)
+    assert show(api, conv, question, knowledge_mode=mode)["here"] is False
+    body = {"text": question, "knowledge_mode": mode}
+    refused = api.post(f"/conversations/{conv}/messages", json=body)
+    assert (refused.status_code, refused.json()["error"]) == (400, "allow_once_required")
+    assert answers.calls == []
 
 
 def test_ac_DM_C18_ask_again_uses_the_same_parts_unless_held_back(

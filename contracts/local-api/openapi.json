@@ -4123,6 +4123,11 @@
             "title": "Documents",
             "type": "array"
           },
+          "here": {
+            "default": false,
+            "title": "Here",
+            "type": "boolean"
+          },
           "hidden": {
             "title": "Hidden",
             "type": "integer"

@@ -979,6 +979,8 @@ export const AnswerKnowledge = z
     local_only: z.boolean().optional(),
     /** Written by a linked AI model, from parts the person allowed. */
     linked: z.boolean().optional(),
+    /** AIOS answered it itself while the conversation uses a linked AI model. Nothing was sent. */
+    here: z.boolean().optional(),
     /** Documents that matched and stayed on this computer (F13). */
     left_out: z.number().int().optional(),
     choices: z.array(z.string()).optional(),
@@ -1206,6 +1208,8 @@ export type MaskBlocked = z.infer<typeof MaskBlocked>;
 
 export const MaskPreview = z.object({
   applies: z.boolean(),
+  /** AIOS answers it itself on this computer: nothing is sent, so nothing is asked. */
+  here: z.boolean().optional(),
   messages: z.array(MaskMessage),
   details: z.array(MaskDetail),
   hidden: z.number().int(),

@@ -118,7 +118,8 @@ class MessageOut(BaseModel):
     # ("find", "answer", "summarise", "across", "chosen"), how many documents were searched and
     # how many could not be ("searched", "total", "waiting", "failed"), whether documents were
     # used ("used"), and, where they apply, "reason" ("nothing_found", "still_indexing", "left_out",
-    # "no_documents"), "local_only" (another model: documents need the local AI), "choices" (two
+    # "no_documents"), "local_only" (another model: documents need the local AI), "here" (AIOS
+    # answered it itself in a conversation with a linked model; nothing was sent), "choices" (two
     # files fit a name, F9), "offer_check" ({"files": n}, F11), "cited" and "unsupported" (B10).
     knowledge: dict[str, Any] | None = None
     sources: list[SourceOut] = Field(default_factory=list)
@@ -401,6 +402,9 @@ class MaskPreviewIn(BaseModel):
 
 class MaskPreviewOut(BaseModel):
     applies: bool  # False: not going to a cloud model, or masking switched off by the operator
+    # AIOS answers it itself, from the library, on this computer: nothing is sent, so the person
+    # is not asked (Document masking F8).
+    here: bool = False
     messages: list[MaskMessage]
     details: list[MaskDetail]
     hidden: int

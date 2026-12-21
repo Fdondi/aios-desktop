@@ -18,7 +18,7 @@ other; the reader moved here for the same reason.
 """
 
 import json
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
@@ -156,9 +156,18 @@ def may_leave(session: Session, restricted: bool) -> frozenset[str]:
     return frozenset(session.scalars(stmt))
 
 
-def open_pages(session: Session, passage_ids: Sequence[int], restricted: bool) -> Opened:
+def numbers(before: Iterable[str], now: Iterable[str]) -> dict[str, int]:
+    """A number for each document or file, by its id: the one it got in this conversation
+    (``before``: every id sent in it, in order), else the next one (B8)."""
+    return {i: n for n, i in enumerate(dict.fromkeys([*before, *now]), start=1)}
+
+
+def open_pages(
+    session: Session, passage_ids: Sequence[int], restricted: bool, before: Iterable[str] = ()
+) -> Opened:
     """The passages, in this order, if every one of their documents may leave now; ``Refused``
-    otherwise. Nothing is left out quietly: what the person was shown is what is sent (R11)."""
+    otherwise. Nothing is left out quietly: what the person was shown is what is sent (R11).
+    ``before``: the documents already sent in this conversation, which keep their number."""
     rows = {
         r[0]: r
         for r in session.execute(
@@ -179,7 +188,7 @@ def open_pages(session: Session, passage_ids: Sequence[int], restricted: bool) -
     doc_ids = list(dict.fromkeys(rows[i][1] for i in passage_ids))
     if closed := refusals(session, doc_ids, restricted):
         raise Refused(next(iter(closed.values())))
-    numbers = {doc_id: n for n, doc_id in enumerate(doc_ids, start=1)}
+    number = numbers(before, doc_ids)
     finds: dict[int, list[tuple[int, int, str]]] = {}
     out = Opened()
     hide: list[str] = []
@@ -201,7 +210,7 @@ def open_pages(session: Session, passage_ids: Sequence[int], restricted: bool) -
                 doc_id=doc_id,
                 name=name,
                 place=place,
-                label=f"Document {numbers[doc_id]}, page {page}",
+                label=f"Document {number[doc_id]}, page {page}",
                 text=inside,
                 finds=tuple((s - at, e - at, k) for s, e, k in finds.get(passage_id, ())),
             )

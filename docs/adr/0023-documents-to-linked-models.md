@@ -21,14 +21,17 @@ kept both kinds of text on this computer until D1.
 - **Private details are found before a question, not during one.** A background check
   (`apps/knowledge/finds.py`) reads each ready document once with the current detector and keeps
   what it found in `knowledge_finds`. A file of a conversation keeps its own (`chat_files.finds`).
-  The check runs while an AI model is linked, gives way to answers, and starts again when the
-  detector changes. Without a linked model it does not run: the names model takes several hundred
-  MB of memory for something nobody asked for.
+  The check gives way to answers, and starts again when the detector changes. While an AI model is
+  linked it reads the whole library. Without one it reads only the collections the person switched
+  on: the names model takes several hundred MB of memory, which nobody asked for otherwise.
 - **Prepared, then sent.** The preview makes the whole request and masks it. It is kept in memory
-  for ten minutes, once per conversation. The send names it (`prepared_id`), makes the request
-  again, with every gate, and compares the parts and the question with what was shown. If one byte
-  differs, nothing is sent and the person is asked again (`prepare_again`). Making it again,
-  rather than keeping the text, means a document released or removed in between is noticed.
+  once per conversation, and deleted when it is taken, refused or ten minutes old, whichever comes
+  first. The send names it (`prepared_id`), makes the request again, with every gate, and compares
+  the parts, their labels and the question with what was shown. If one byte differs
+  (`prepare_again`) or the ten minutes passed (`prepare_expired`), nothing is sent and the window
+  opens again by itself, with the parts picked again and the reason. A web search made for the
+  question is kept until the send succeeds, so it is not made or paid for twice. Making the request
+  again, rather than keeping the text, means a document released or removed in between is noticed.
 - **Every send asks.** Without a `prepared_id` no document text goes, whatever the window sends.
 - **One table for the request.** The question, the history, the parts and the web pages are masked
   together (`privacy.mask` with `Part`), so a person has one placeholder everywhere. Web pages get
@@ -37,7 +40,14 @@ kept both kinds of text on this computer until D1.
   line breaks and joining marks. What it finds is hidden and counted in the log
   (`masking_repaired`). If a value cannot be hidden, nothing is sent.
 - **What the model gets is plain.** "Document 1, page 4" or "File 1": no file name, no notes the
-  local AI wrote, at most 8,000 tokens of library text and 50,000 of files.
+  local AI wrote, at most 8,000 tokens of library text and 50,000 of files. A number stands for one
+  document or file in the whole conversation, also after it is removed. The passage marks of an
+  earlier answer ([1]) are left out when it is sent again: they are other passages by then.
+- **The library itself is answered here.** A list, a count or a summary of the library needs file
+  names and the local AI's notes, which never leave (R6). In a conversation with a linked model
+  AIOS writes that answer by code, on this computer, and the conversation stays on its model (F8).
+  Nothing is sent, so nothing is asked, and evidence says "local". Later questions tell the linked
+  model only that AIOS answered here.
 - **The record holds no real value.** `masking_parts` keeps each part as it was sent, with
   placeholders. It belongs to the message and to the document or file, so removing either removes
   the text in the same step (R15).

@@ -9,6 +9,7 @@ import { LinkedSwitch, PrivateDetailsDialog, PrivateLine } from '@/features/know
 import { answerAllowOnce, askAllowOnce } from '@/lib/allowOnce'
 import { api } from '@/lib/api'
 import { useStore } from '@/lib/store'
+import { chooseOnCard } from '@/lib/webSearch'
 import type { Conversation, KnowledgeDoc, Message } from '@/lib/types'
 import { MaskRecordDialog } from './MaskRecordDialog'
 
@@ -135,6 +136,61 @@ describe('documents in Allow once', () => {
     expect(screen.queryByRole('button', { name: 'Answer on this computer' })).toBeNull()
   })
 
+  const ask = { send: () => api.conversations.send('c1', 'When can they end it?', ['d1'], false, 'chosen'), regenerate: () => api.conversations.regenerate('c1', ['d1'], 'chosen') }
+
+  it.each([
+    ['send', 'prepare_again', /^Something changed since you checked/],
+    ['send', 'prepare_expired', /^Ten minutes passed since you checked/],
+    ['regenerate', 'prepare_again', /^Something changed since you checked/],
+    ['regenerate', 'prepare_expired', /^Ten minutes passed since you checked/],
+  ] as const)('%s refused with %s: the window opens again by itself and says why (Section 06)', async (call, code, why) => {
+    const asked = preview(PREVIEW)
+    const sent = vi.spyOn(bridge().conversations, call).mockRejectedValueOnce(new Error(code)).mockRejectedValue(new Error('stop here'))
+    show()
+    const done = ask[call]()
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }))
+    expect(await screen.findByText(why)).toBeTruthy()
+    expect(sent).toHaveBeenCalledTimes(1)
+    expect(asked).toHaveBeenCalledTimes(2) // the parts were picked again
+    asked.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    await done
+    expect(sent).toHaveBeenCalledTimes(2) // and only a second yes sends them
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('asked again after a web search, it goes with the same pages and does not search twice (Section 06)', async () => {
+    useStore.setState({ conversations: [{ ...CONVERSATION, web_search: true }] })
+    preview(PREVIEW)
+    const round = { search_id: 's1', service: 'staan', language: null, words: ['notice period'], as_typed: false, flagged: [], searches_so_far: 0, done: false }
+    const suggest = vi.spyOn(bridge().conversations, 'searchSuggest').mockResolvedValueOnce(round).mockResolvedValue({ ...round, words: [], done: true })
+    const run = vi.spyOn(bridge().conversations, 'searchRun').mockResolvedValue({ search_id: 's1', results: [{ words: 'notice period', status: 'ok', pages: 1 }], searches_so_far: 1, failed: null })
+    const sent = vi.spyOn(bridge().conversations, 'send').mockRejectedValueOnce(new Error('prepare_again')).mockRejectedValue(new Error('stop here'))
+    show()
+    const done = ask.send()
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }))
+    await waitFor(() => expect(useStore.getState().webSearch?.stage).toBe('check'))
+    chooseOnCard('search')
+    await screen.findByText(/^Something changed since you checked/)
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    await done
+    expect(suggest).toHaveBeenCalledTimes(2) // the round, then "nothing more to search for"
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(sent.mock.calls.map((c) => c[6])).toEqual(['s1', 's1'])
+  })
+
+  it.each(['send', 'regenerate'] as const)('%s: a question about the library is answered here, and nothing is asked (F8)', async (call) => {
+    useStore.setState({ conversations: [{ ...CONVERSATION, web_search: true }] })
+    preview({ ...NOTHING, applies: false, here: true })
+    const suggest = vi.spyOn(bridge().conversations, 'searchSuggest')
+    const sent = vi.spyOn(bridge().conversations, call).mockRejectedValue(new Error('stop here'))
+    show()
+    await ask[call]()
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull()
+    expect(suggest).not.toHaveBeenCalled()
+    expect(sent.mock.calls[0]?.[call === 'send' ? 3 : 1]).toBe(false) // nothing was allowed: nothing may leave
+  })
+
   it('the record shows the parts as they were sent (F12)', () => {
     const record: MaskRecord = { message_id: 'm1', sent_at: '2026-12-02T10:00:00Z', model_id: 'x', model_name: 'X', text: [{ text: 'When can they end it?' }], parts: [PART], placeholders: [], hidden: 1, sent_as_is: 0 }
     render(<MaskRecordDialog open onOpenChange={() => undefined} record={record} target="Claude" />)
@@ -153,6 +209,12 @@ describe('documents: under the answer', () => {
     footer({ kind: 'answer', used: true, linked: true, left_out: 2 })
     expect(screen.getByText('2 documents stayed on this computer and were not used.')).toBeTruthy()
     expect(screen.queryByText(/it stays on this computer/)).toBeNull()
+  })
+
+  it('says when AIOS answered it here, and offers no way to send the file names (F8, R6)', () => {
+    footer({ kind: 'find', used: true, here: true })
+    expect(screen.getByText('Answered on this computer. Nothing was sent.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Send this answer too' })).toBeNull()
   })
 
   it('says when nothing from the documents was sent', () => {

@@ -5,7 +5,11 @@ B12, B13).
 among the documents that may leave (``library.door``): the files the person chose, else the
 library in Auto. ``open_`` takes the pick through the door and lays it out for the model as quoted
 material under plain labels. The window shows that request, masked, before anything is sent, and
-``PREPARED`` keeps it for ten minutes; what is sent must be what was shown, or it is not sent.
+``PREPARED`` keeps it for ten minutes; what is sent must be what was shown, or it is not sent and
+the window shows the parts picked again.
+
+A question about the library itself (a list, a count, a summary) is answered by AIOS on this
+computer (``library_answer``): file names and the local AI's notes never leave (R6).
 
 Beside the refusals of the local path, which stay as they are (B2): ``_knowledge_note`` and
 ``documents.plan`` give a linked model nothing.
@@ -25,7 +29,7 @@ from aios_backend.apps.chat.answers import ModelInfo
 from aios_backend.apps.chat.files import FILES_NOTE
 from aios_backend.errors import AppError, not_found
 from aios_backend.library import door, search
-from aios_backend.library.kinds import Kind, asks_access, asks_count
+from aios_backend.library.kinds import Kind
 from aios_backend.privacy.masker import Part
 from db.models import ChatFile, Conversation, Message
 
@@ -77,6 +81,28 @@ def restricted(session: Session, conv: Conversation) -> bool:
     )
 
 
+def library_answer(
+    session: Session,
+    info: ModelInfo,
+    question: str,
+    mode: str | None,
+    collection: str | None,
+    history: list[Message],
+    budget_tokens: int,
+) -> documents.Plan | None:
+    """The answer to a question about the library itself, written by code (F8). Nothing is sent
+    for it, so it needs no Allow once. None: any other question."""
+    asked = (question, "resource", info, budget_tokens, history, mode, collection)
+    found = documents.plan(session, *asked)
+    if found is None or not documents.about_library(question, found.kind):
+        return None
+    plan = documents.plan(session, question, "local", *asked[2:])
+    if plan is None or plan.written is None:
+        return None
+    plan.meta["here"] = True
+    return plan
+
+
 def pick(
     session: Session,
     conv: Conversation,
@@ -100,12 +126,8 @@ def pick(
     )
     if found is None or not found.meta.get("local_only"):
         return None
-    if (
-        found.kind not in (Kind.ANSWER, Kind.ACROSS)
-        or asks_access(question)
-        or asks_count(question)
-    ):
-        return None  # lists, counts and summaries of the library are the local AI's (R6)
+    if documents.about_library(question, found.kind):
+        return None  # ``library_answer`` (R6)
     everywhere = search.scope(session, collection)
     leave = replace(everywhere, among=door.may_leave(session, restricted(session, conv)))
     previous, earlier = documents.earlier(history)
@@ -213,12 +235,15 @@ def open_(
     conv: Conversation,
     chosen: Pick,
     given: list[tuple[ChatFile, str]],
+    history: list[Message],
 ) -> Documents:
     """Through the door, and laid out: a number and a plain label, then the text between quotes.
     The file's name is not in it (B8). ``given``: the files of the conversation in the pick, with
-    the text the question gets of each."""
+    the text the question gets of each. ``history``: the messages before the question; a document
+    or file sent with one of them keeps its number."""
+    before = documents.sent_docs(history)
     try:
-        opened = door.open_pages(session, chosen.passages, restricted(session, conv))
+        opened = door.open_pages(session, chosen.passages, restricted(session, conv), before)
         if given and (closed := door.files_refusal(restricted(session, conv))):
             raise door.Refused(closed)
     except door.Refused as exc:  # it was shown, and may not leave any more: ask again
@@ -226,10 +251,14 @@ def open_(
     parts: list[Part] = []
     if given:
         parts.append(Part(FILES_NOTE))
-        for n, (file, body) in enumerate(given, start=1):
+        asked = repo.message_files(session, [m.id for m in history])
+        # A file removed since keeps its place by its name (C19).
+        rows = [r.file_id or r.name for m in history for r in asked.get(m.id, [])]
+        number = door.numbers(rows, [file.id for file, _ in given])
+        for file, body in given:
             for value, kind in door.file_finds(file).items():
                 opened.known.setdefault(value, kind)
-            page = door.open_file(file, n, body)
+            page = door.open_file(file, number[file.id], body)
             opened.pages.append(page)
             parts += _laid_out(page, page.label)
     documents_pages = [p for p in opened.pages if not p.file]
@@ -276,36 +305,44 @@ class Prepared:
 
 
 class Store:
-    """One prepared request per conversation: a new one replaces it."""
+    """One prepared request per conversation: a new one replaces it. It holds real values, so it
+    is deleted when it is taken, refused or ten minutes old, whichever comes first."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._by_conversation: dict[str, Prepared] = {}
+        self._kept: dict[str, tuple[Prepared, threading.Timer]] = {}
 
     def keep(self, prepared: Prepared) -> str:
+        of = (prepared.conversation_id, prepared.id)
+        timer = threading.Timer(PREPARED_SECONDS, self._expire, of)
+        timer.daemon = True
         with self._lock:
-            now = time.monotonic()
-            for key in [
-                k for k, p in self._by_conversation.items() if now - p.at > PREPARED_SECONDS
-            ]:
-                del self._by_conversation[key]
-            self._by_conversation[prepared.conversation_id] = prepared
+            self._remove(prepared.conversation_id)
+            self._kept[prepared.conversation_id] = (prepared, timer)
+        timer.start()
         return prepared.id
 
-    def take(self, prepared_id: str, conversation_id: str, question: str) -> Prepared:
-        """The request the person allowed. Taken once; too old, or for another question, and the
-        person is asked again."""
+    def _remove(self, conversation_id: str) -> Prepared | None:
+        found, timer = self._kept.pop(conversation_id, (None, None))
+        if timer is not None:
+            timer.cancel()
+        return found
+
+    def _expire(self, conversation_id: str, prepared_id: str) -> None:
         with self._lock:
-            found = self._by_conversation.get(conversation_id)
-            if (
-                found is None
-                or found.id != prepared_id
-                or found.question != question
-                or time.monotonic() - found.at > PREPARED_SECONDS
-            ):
-                raise AppError("prepare_again", 409)
-            del self._by_conversation[conversation_id]
-            return found
+            if conversation_id in self._kept and self._kept[conversation_id][0].id == prepared_id:
+                del self._kept[conversation_id]
+
+    def take(self, prepared_id: str, conversation_id: str, question: str) -> Prepared:
+        """The request the person allowed. Taken once; too old (``prepare_expired``), or for
+        another question (``prepare_again``), and the person is shown the parts again."""
+        with self._lock:
+            found = self._remove(conversation_id)
+        if found is None or time.monotonic() - found.at > PREPARED_SECONDS:
+            raise AppError("prepare_expired", 409)
+        if found.id != prepared_id or found.question != question:
+            raise AppError("prepare_again", 409)
+        return found
 
 
 PREPARED = Store()

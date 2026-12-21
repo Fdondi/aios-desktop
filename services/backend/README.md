@@ -156,7 +156,9 @@ local model are never masked. Everything runs on this computer.
   (`PUT /knowledge/collections/linked`); a document with a password, a key or health details stays
   until it is released (`PUT /knowledge/{id}/linked`); its private details can be seen and corrected
   (`/knowledge/{id}/private`). The preview returns a `prepared_id`; a send without it takes no
-  document text, and one with it sends exactly what was shown or fails with `prepare_again` (409).
+  document text, and one with it sends exactly what was shown or fails with `prepare_again` or
+  `prepare_expired` (409). `here: true` in the preview: AIOS answers it itself, from the catalogue,
+  and nothing is sent, so the send needs no `allowed`.
   `"linked_documents": false` in `operator.json` keeps documents and files on this computer.
 - Do not add spaCy's Italian `it_core_news` models: they are CC BY-NC-SA (no commercial use).
 

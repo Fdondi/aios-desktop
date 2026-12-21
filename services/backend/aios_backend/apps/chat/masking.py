@@ -100,10 +100,12 @@ class Masking:
         self.pages = made.pages
 
 
-def shown(masked: Masked) -> tuple[str, ...]:
-    """The parts of documents and the question, as they are sent: what Review shows."""
+def shown(masked: Masked, pages: list[door.Page]) -> tuple[str, ...]:
+    """The parts of documents, each with its label, and the question, as they are sent: what
+    Review shows."""
+    parts = [p for p in masked.parts if p.part.finds is not None]
     return (
-        *(p.text for p in masked.parts if p.part.finds is not None),
+        *(f"{page.label}\n{p.text}" for page, p in zip(pages, parts, strict=True)),
         masked.parts[-1].text if masked.parts else "",
     )
 

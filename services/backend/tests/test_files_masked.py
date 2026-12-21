@@ -108,6 +108,25 @@ def test_ac_DM_C12_no_file_leaves_a_restricted_project_or_a_locked_computer(
     assert answers.calls == []
 
 
+def test_ac_DM_B8_a_file_keeps_its_number_when_another_is_removed(
+    api: TestClient, conv: str, db: Database, tmp_path: Path, answers: FakeAnswers
+) -> None:
+    first = file_of(api, conv, db, tmp_path, "One.", "one.txt")
+    second = file_of(api, conv, db, tmp_path, "Two.", "two.txt")
+
+    def labels(*ids: str) -> list[str]:
+        seen = show(api, conv, "When?", attachment_ids=list(ids))
+        sent = send(api, conv, "When?", attachment_ids=list(ids), prepared_id=seen["prepared_id"])
+        assert sent.status_code == 200, sent.text
+        return [p["label"] for p in seen["parts"]]
+
+    assert labels(first, second) == ["File 1", "File 2"]
+    assert api.delete(f"/conversations/{conv}/files/{first}").status_code in (200, 204)
+    assert labels(second) == ["File 2"]
+    third = file_of(api, conv, db, tmp_path, "Three.", "three.txt")
+    assert labels(second, third) == ["File 2", "File 3"]
+
+
 def test_ac_DM_a_file_added_after_allow_once_is_not_sent_unseen(
     api: TestClient, conv: str, db: Database, tmp_path: Path, answers: FakeAnswers
 ) -> None:
