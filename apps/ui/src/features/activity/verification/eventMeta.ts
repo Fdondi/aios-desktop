@@ -12,6 +12,7 @@ import {
   Download,
   FileAudio,
   FileDown,
+  FileText,
   FileUp,
   FolderMinus,
   FolderPlus,
@@ -67,6 +68,10 @@ export const EVENT_META: Record<EventType, EventMeta> = {
   knowledge_saved: { label: 'Knowledge saved', icon: Database },
   knowledge_saved_edited: { label: 'Saved result edited', icon: Database },
   file_added: { label: 'File added', icon: FileUp },
+  document_created: { label: 'Document written', icon: FileText },
+  document_changed: { label: 'Document changed', icon: FileText },
+  document_exported: { label: 'Document copy saved', icon: FileDown },
+  document_deleted: { label: 'Document deleted', icon: Trash2 },
   file_used: { label: 'File used', icon: Database },
   file_removed: { label: 'File removed', icon: Trash2 },
   skill_installed: { label: 'Skill installed', icon: Package },
@@ -220,6 +225,14 @@ export function eventContext(e: EvidenceEvent, lookups: ContextLookups): string 
       return [`${num(p.files) ?? 0} files`, `${num(p.read) ?? 0} read`, p.local_only ? 'kept on this computer' : ''].filter(Boolean).join(' · ')
     case 'file_removed':
       return str(p.kind) ?? 'file'
+    case 'document_created':
+      return [str(p.kind), str(p.file_type), `${num(p.parts) ?? 0} parts`, str(p.provider)].filter(Boolean).join(' · ')
+    case 'document_changed':
+      return [str(p.file_type), `version ${num(p.version) ?? 0}`, str(p.op), `${num(p.sections_changed) ?? 0} changed`].filter(Boolean).join(' · ')
+    case 'document_exported':
+      return [str(p.source), str(p.file_type), formatBytes(num(p.size_bytes) ?? 0)].filter(Boolean).join(' · ')
+    case 'document_deleted':
+      return `${num(p.versions) ?? 1} versions deleted · saved copies untouched`
     case 'knowledge_removed': {
       const n = num(p.documents) ?? 1
       return `${n} document${n === 1 ? '' : 's'} removed${str(p.collection) ? ` · ${str(p.collection)}` : ''} · originals untouched`

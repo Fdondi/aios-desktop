@@ -15,6 +15,7 @@ from aios_backend.apps.attachments import service as attachments_service
 from aios_backend.apps.attachments.router import router as attachments_router
 from aios_backend.apps.chat.answers import AnswerSource
 from aios_backend.apps.chat.router import router as chat_router
+from aios_backend.apps.documents.router import router as documents_router
 from aios_backend.apps.evidence.router import router as evidence_router
 from aios_backend.apps.knowledge import service as knowledge_service
 from aios_backend.apps.knowledge.queue import ReadingQueue
@@ -358,6 +359,7 @@ def create_app(
         projects_router,
         chat_router,
         attachments_router,
+        documents_router,
         search_router,
         evidence_router,
         settings_router,

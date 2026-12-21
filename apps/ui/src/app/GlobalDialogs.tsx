@@ -16,6 +16,7 @@ import { Callout } from '@/components/ui/feedback'
 import { MaskReview } from '@/features/chat/masking/MaskReview'
 import { MaskSummary } from '@/features/chat/masking/MaskSummary'
 import { applyHide, applyPick } from '@/features/chat/masking/choices'
+import { DocumentDialogs } from '@/features/documents/DocumentDialogs'
 
 /** Dialogs the store can raise from anywhere: carrying on here when the company server drops, and choosing an AI model when one was removed. */
 export function GlobalDialogs() {
@@ -24,6 +25,7 @@ export function GlobalDialogs() {
       <ContinueLocallyDialog />
       <ModelChoiceDialog />
       <AllowOnceDialog />
+      <DocumentDialogs />
     </>
   )
 }
@@ -188,6 +190,74 @@ function AllowOnceDialog() {
         onStay={() => answerAllowOnce(false)}
         onAllow={() => answerAllowOnce(true)}
       />
+    )
+  }
+
+  // Documents as output (R4): a document is several requests, asked for together with their cost.
+  const document = prompt?.document ?? null
+  if (document) {
+    const estimate = document.estimate
+    const low = estimate?.cost_low ?? estimate?.cost ?? null
+    const high = estimate?.cost_high ?? estimate?.cost ?? null
+    const range = low === null || high === null ? 'No list price' : low === high ? formatCost(low) : `${formatCost(low)} to ${formatCost(high)}`
+    const parts = document.kind === 'presentation' ? 'slides' : 'sections'
+    const spent = linked?.spent ?? 0
+    const limit = linked?.monthly_limit ?? null
+    const nearLimit = limit !== null && high !== null && spent + high >= limit
+    const Short = short === 'the provider' ? 'The provider' : short
+    return (
+      <ConfirmDialog
+        open={!!prompt}
+        onOpenChange={(o) => {
+          if (!o) answerAllowOnce(false)
+        }}
+        eyebrow="This will leave your computer"
+        title={`Write ${document.kind === 'presentation' ? 'a presentation' : 'a document'} from “${title}” with ${name}${where}?`}
+        description="Only this conversation goes, and only for this document. Activity keeps a note of each request."
+        confirmLabel="Allow once"
+        cancelLabel="Stay on this computer"
+        onConfirm={() => answerAllowOnce(true)}
+      >
+        {preview && (
+          <div className="mb-3">
+            <MaskSummary preview={preview} target={target} onReview={() => updateAllowOnce({ view: 'review' })} backIn={document.sections === null ? 'the plan and the document' : 'the document'} />
+          </div>
+        )}
+        <div className="mb-3 rounded-lg border border-line bg-paper-raised px-3 py-2.5">
+          <p className="text-sm font-medium text-ink">A document is several requests</p>
+          <p className="mt-0.5 text-xs leading-4.5 text-ink-soft">
+            {document.sections === null
+              ? `One for the plan, then one for each ${document.kind === 'presentation' ? 'few slides' : 'section'}, each with this conversation masked.`
+              : `One for each ${document.kind === 'presentation' ? 'few slides' : 'section'} still to write, each with this conversation masked.`}{' '}
+            Only text goes. No file is ever sent: AIOS builds the file here.
+          </p>
+        </div>
+        <div className="flex items-baseline justify-between gap-4 rounded-lg border border-line bg-paper px-3 py-2.5 text-sm">
+          <span className="text-ink-soft">Estimated cost</span>
+          <span className="font-mono font-medium tabular text-ink">{range}</span>
+        </div>
+        <p className="mt-2 text-xs leading-4.5 text-ink-50">
+          {document.sections === null && estimate?.sections_low != null && estimate.sections_high != null
+            ? `For the plan and ${estimate.sections_low} to ${estimate.sections_high} ${parts}, the most AIOS proposes. The plan shows the figure for its own ${parts} before anything is written. `
+            : document.sections !== null
+              ? `For ${pluralise(document.sections, parts === 'slides' ? 'slide' : 'section')}. `
+              : ''}
+          {range === 'No list price' ? `AIOS has no list price for this one. ${Short}’s bill is the real figure.` : `Worked out from ${short}’s list price. ${Short}’s bill is the real figure.`}
+        </p>
+        {limit !== null && (
+          <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line-soft px-3 py-2">
+            <span className="text-xs leading-4.5 text-ink-soft">This month so far</span>
+            <span className="font-mono text-xs tabular text-ink-soft">
+              {formatCost(spent)} of your {formatCost(limit)} limit
+            </span>
+          </div>
+        )}
+        {nearLimit && (
+          <Callout tone="caution" compact className="mt-3">
+            This document may reach your monthly limit before it is finished. Writing then stops, and the finished sections are kept.
+          </Callout>
+        )}
+      </ConfirmDialog>
     )
   }
 

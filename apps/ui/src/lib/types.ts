@@ -115,6 +115,12 @@ export interface Message {
   /** Files in a conversation: on a question, the files it was asked with (F7) and what the answer
    * was given from each (F8). A file removed since has no id (C19). */
   files?: MessageFile[]
+  /** Documents as output: the card under this answer (F6), which version it shows (F11), a line
+   * left where a deleted document was (R13), and what Create a document asked for (F3). */
+  document_id?: string | null
+  document_version?: number | null
+  document_deleted?: boolean
+  asked_for?: 'document' | 'workbook' | 'presentation' | null
 }
 
 export interface MessageFile {
@@ -278,6 +284,11 @@ export type EventType =
   | 'file_added'
   | 'file_used'
   | 'file_removed'
+  /* Documents as output v1.0 (R12). Proposed, like the ones above. */
+  | 'document_created'
+  | 'document_changed'
+  | 'document_exported'
+  | 'document_deleted'
   | 'skill_installed'
   | 'skill_removed'
   | 'resource_linked'

@@ -11,6 +11,8 @@ from db import lookups, outbox
 from db.models import (
     ChatFile,
     Conversation,
+    Document,
+    DocumentVersion,
     EvidenceOutbox,
     KnowledgeCheck,
     KnowledgeDoc,
@@ -325,3 +327,43 @@ def doc_names(
         ).where(KnowledgeDoc.id.in_(ids))
     )
     return {doc_id: (name, doc_date, file_date) for doc_id, name, doc_date, file_date in rows}
+
+
+# ------------------------------------------------------------------ Documents as output v1.0
+def message(session: Session, message_id: str) -> Message | None:
+    return session.get(Message, message_id)
+
+
+def documents(session: Session, conversation_id: str) -> Sequence[Document]:
+    """A conversation's documents, oldest first (C17: a change goes to the newest)."""
+    return session.scalars(
+        select(Document)
+        .where(Document.conversation_id == conversation_id)
+        .order_by(Document.created_at, Document.id)
+    ).all()
+
+
+def document_version(session: Session, document_id: str, number: int) -> DocumentVersion | None:
+    return session.scalars(
+        select(DocumentVersion).where(
+            DocumentVersion.document_id == document_id, DocumentVersion.number == number
+        )
+    ).first()
+
+
+def document_versions(session: Session, document_id: str) -> Sequence[DocumentVersion]:
+    return session.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == document_id)
+        .order_by(DocumentVersion.number)
+    ).all()
+
+
+def documents_for_messages(session: Session, message_ids: Sequence[str]) -> dict[str, str]:
+    """The document whose card each message shows (F6)."""
+    if not message_ids:
+        return {}
+    rows = session.execute(
+        select(Document.message_id, Document.id).where(Document.message_id.in_(message_ids))
+    ).all()
+    return {mid: did for mid, did in rows if mid is not None}

@@ -9,7 +9,7 @@ import { countChips, details } from './words'
  * model ("Allow once"), or before a whole conversation moves there. One press still sends;
  * Review is there for anyone who wants to look.
  */
-export function MaskSummary({ preview, target, onReview, move }: { preview: MaskPreview; /** "Claude" */ target: string; onReview: () => void; /** Moving a whole conversation. */ move?: boolean }) {
+export function MaskSummary({ preview, target, onReview, move, backIn = 'the answer' }: { preview: MaskPreview; /** "Claude" */ target: string; onReview: () => void; /** Moving a whole conversation. */ move?: boolean; /** Where the real details go back: "the plan and the document" for a document. */ backIn?: string }) {
   const chips = countChips(preview.counts)
   const example = preview.details.find((d) => d.key)?.key
   const anything = preview.hidden > 0 || preview.sent > 0
@@ -27,7 +27,7 @@ export function MaskSummary({ preview, target, onReview, move }: { preview: Mask
             <span className="min-w-0 flex-1 text-sm font-medium text-ink">
               {details(preview.hidden)} {move ? 'in this conversation ' : ''}will be hidden
             </span>
-            <Button variant="secondary" size="sm" trailing={<ChevronRight className="size-3.5" />} onClick={onReview}>
+            <Button variant="secondary" size="sm" trailing={<ChevronRight className="size-3.5 text-ink-50" />} onClick={onReview}>
               Review
             </Button>
           </div>
@@ -47,7 +47,7 @@ export function MaskSummary({ preview, target, onReview, move }: { preview: Mask
           )}
           {example && (
             <p className="mt-2 pl-6.5 text-xs leading-4.5 text-ink-soft">
-              {target} gets placeholders such as <span className="font-mono">[{example}]</span>. AIOS puts the real details back in the answer, on this computer.
+              {target} gets placeholders such as <span className="font-mono">[{example}]</span>. AIOS puts the real details back in {backIn}, on this computer.
             </p>
           )}
         </div>
