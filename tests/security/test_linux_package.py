@@ -1,4 +1,5 @@
-"""The Linux .deb keeps the Linux rules (AIOS for Linux Requirements v1.0, P1 to P3, P7, P9, R9).
+"""The Linux packages keep the Linux rules (AIOS for Linux Requirements v1.0, P1 to P3, P7, P9, R9;
+the Flatpak: ADR 0022).
 
 Read from the files that build the package, so a change that breaks a rule fails here before a
 package is built. The test machines prove the installed result (T1, T2, T13).
@@ -35,7 +36,24 @@ def test_r9_the_sandbox_is_never_switched_off() -> None:
         assert "no-sandbox" not in text, path
         assert "disable-setuid-sandbox" not in text, path
         assert "apparmor_restrict_unprivileged_userns" not in text, path  # no system-wide change
-    assert "executableArgs" not in _section("linux") + _section("deb")
+    assert "executableArgs" not in _section("linux") + _section("deb") + _section("flatpak")
+
+
+def test_the_flatpak_reaches_exactly_what_was_reviewed() -> None:
+    """The sandbox is this list. A new line is a new permission: it needs the security reviewer
+    and ADR 0022. In particular no home folder, no whole session bus and no other keyring."""
+    flatpak = _section("flatpak")
+    assert re.findall(r"^\s+- (--\S+)", flatpak, re.M) == [
+        "--socket=x11",
+        "--share=ipc",
+        "--device=dri",
+        "--socket=pulseaudio",
+        "--share=network",
+        "--talk-name=org.freedesktop.secrets",
+        "--filesystem=host-etc:ro",
+    ]
+    # zypak, which keeps the Chromium sandbox on inside Flatpak's (R9), comes from this base.
+    assert "base: org.electronjs.Electron2.BaseApp" in flatpak
 
 
 def test_p1_one_package_named_aios_with_its_own_scripts() -> None:

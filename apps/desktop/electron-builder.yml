@@ -37,7 +37,7 @@ extraResources:
     to: LICENSE.txt
   - from: ../../NOTICE
     to: NOTICE.txt
-# One section per OS (docs/platforms.md): win (NSIS installer) and linux (.deb). Platform sections
+# One section per OS (docs/platforms.md): win (NSIS installer) and linux (.deb, Flatpak). Platform sections
 # add their extraResources to the list above.
 win:
   target: [nsis]
@@ -115,6 +115,26 @@ deb:
   # stops (R3), which the test machine without a keyring service proves.
   recommends:
     - gnome-keyring
+# Any x86_64 Linux desktop with Flatpak (ADR 0022): the same files as the .deb, in a sandbox. One
+# file to download; the runtime comes from Flathub, which patches it.
+flatpak:
+  artifactName: aios_${version}_${arch}.${ext}
+  branch: stable
+  runtime: org.freedesktop.Platform
+  runtimeVersion: "26.08"
+  sdk: org.freedesktop.Sdk
+  base: org.electronjs.Electron2.BaseApp       # zypak: the Chromium sandbox inside Flatpak's (R9)
+  baseVersion: "26.08"
+  # Everything the sandbox lets AIOS reach, and nothing else (tests/security/test_linux_package.py).
+  # No home folder: files are opened and saved through the system's own dialogs (portals).
+  finishArgs:
+    - --socket=x11                             # the window, as in the .deb
+    - --share=ipc                              # X11 shared memory, without it drawing is slow
+    - --device=dri                             # the graphics card: Vulkan engines and the window
+    - --socket=pulseaudio                      # the microphone, for speaking instead of typing
+    - --share=network                          # model downloads, linked AI models, loopback
+    - --talk-name=org.freedesktop.secrets      # the login keyring (R2, R3)
+    - --filesystem=host-etc:ro                 # /etc/aios/operator.json, the organisation's rules
 publish:
   provider: generic
   url: https://updates.example.eu/aios   # B-06: real update-feed host from A-05

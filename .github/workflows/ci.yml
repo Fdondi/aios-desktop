@@ -2,7 +2,7 @@
 #   lint + unit tests on Linux AND Windows   (B-02 step one; M-23: never Windows-only Python)
 #   llama-server built from pinned source + patch, engine tests (D-03)
 #   backend.exe + installer on Windows       (B-02 step two)
-#   backend + .deb on Ubuntu, installed on clean 24.04 and 26.04 (P1 to P4, T14)
+#   backend + .deb on Ubuntu, installed on clean 24.04 and 26.04 (P1 to P4, T14), and the Flatpak
 #   dependency scan                          (B-05)
 #   workflow files and shell scripts linted  (actionlint, ShellCheck)
 #   a failed nightly run opens or updates one issue (nightly-alert)
@@ -320,7 +320,7 @@ jobs:
       - if: runner.os == 'Windows'                # M-03: the real app in a real window (needs a display)
         run: pnpm --filter @aios/desktop test:window
 
-  package-linux:                                 # P1 to P4: backend, writer and the .deb, on 24.04
+  package-linux:                                 # P1 to P4: backend, writer, the .deb and the Flatpak, on 24.04
     timeout-minutes: 60
     needs: [py-lint, py-unit, ts-lint, ts-unit, e2e, llama-linux, whisper-linux]
     runs-on: ubuntu-24.04
@@ -347,11 +347,20 @@ jobs:
       - run: uv run python tools/smoke_linux_build.py   # B-03 / AC-23: both start on Ubuntu
       - run: pnpm build
       - run: pnpm --filter @aios/desktop package:linux
+      - name: Flatpak tools, and Flathub for the runtime
+        run: |
+          sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - run: pnpm --filter @aios/desktop package:flatpak   # the same files as the .deb, ADR 0022
+        env:
+          DEBUG: "@malept/flatpak-bundler"       # otherwise a failure shows only an exit code
+      - run: tools/ci/flatpak_install_check.sh apps/desktop/release/aios_*_x86_64.flatpak
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: aios-linux-unsigned
           path: |
             apps/desktop/release/*.deb
+            apps/desktop/release/*.flatpak
             build/out/llama/manifest-*.json
             build/out/whisper/manifest-*.json
           retention-days: 14                       # artefact retention (B-02)

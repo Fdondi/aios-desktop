@@ -15,6 +15,7 @@
     "test:security": "vitest run tests/security",
     "package": "electron-builder --win --config electron-builder.yml --publish never",
     "package:linux": "electron-builder --linux deb --x64 --config electron-builder.yml --publish never",
+    "package:flatpak": "electron-builder --linux flatpak --x64 --config electron-builder.yml --publish never",
     "test:window": "pnpm --filter @aios/bridge-contract build && pnpm --filter @aios/ui build && tsc -p tsconfig.json && vitest run tests/window"
   },
   "dependencies": {

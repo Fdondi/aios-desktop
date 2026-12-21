@@ -6,8 +6,8 @@
 # GitHub masks secrets in logs; the scripts print only file names. Without the secrets sign.ps1 fails,
 # so an unsigned release cannot be produced by accident.
 #
-# Linux (.deb, AIOS for Linux Requirements v1.0, P5, P11): the package, a SHA-256 file and a detached
-# GPG signature. The key holder is named by management; its public key is on the website. Secrets:
+# Linux (.deb and Flatpak, AIOS for Linux Requirements v1.0, P5, P11): each package, a SHA-256 file
+# and a detached GPG signature. The key holder is named by management; its public key is on the website. Secrets:
 #   AIOS_GPG_PRIVATE_KEY (ASCII-armoured secret key), AIOS_GPG_PASSPHRASE.
 # Without them the job fails, so an unsigned package cannot be released by accident. No Linux
 # package leaves the team before the security review of the Linux rules (B14).
@@ -158,18 +158,26 @@ jobs:
       - run: uv run python tools/smoke_linux_build.py
       - run: pnpm build
       - run: pnpm --filter @aios/desktop package:linux
+      - name: Flatpak tools, and Flathub for the runtime
+        run: |
+          sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - run: pnpm --filter @aios/desktop package:flatpak   # the same files as the .deb, ADR 0022
+        env:
+          DEBUG: "@malept/flatpak-bundler"       # otherwise a failure shows only an exit code
       - name: Checksum and detached signature (P5)
         working-directory: apps/desktop/release
         run: |
-          deb=$(ls aios_*_amd64.deb)
-          sha256sum "$deb" > "$deb.sha256"
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -m 700 "$GNUPGHOME"
           printf '%s' "$AIOS_GPG_PRIVATE_KEY" | gpg --batch --import
-          gpg --batch --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign \
-            --output "$deb.asc" "$deb" <<< "$AIOS_GPG_PASSPHRASE"
-          gpg --batch --verify "$deb.asc" "$deb"
-          sha256sum -c "$deb.sha256"
+          for package in aios_*_amd64.deb aios_*_x86_64.flatpak; do
+            sha256sum "$package" > "$package.sha256"
+            gpg --batch --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign \
+              --output "$package.asc" "$package" <<< "$AIOS_GPG_PASSPHRASE"
+            gpg --batch --verify "$package.asc" "$package"
+            sha256sum -c "$package.sha256"
+          done
           rm -rf "$GNUPGHOME"
       - name: SBOM for this exact build (B-05, P10)
         run: |
@@ -179,18 +187,18 @@ jobs:
         with:
           name: aios-linux-signed
           path: |
-            apps/desktop/release/*.deb
-            apps/desktop/release/*.deb.sha256
-            apps/desktop/release/*.deb.asc
+            apps/desktop/release/aios_*_amd64.deb*
+            apps/desktop/release/aios_*_x86_64.flatpak*
             build/out/sbom/
             build/out/llama/manifest-*.json
             build/out/whisper/manifest-*.json
           retention-days: 90
-      - name: Draft GitHub release (keeps the package, checksum, signature and SBOM)
+      - name: Draft GitHub release (keeps the packages, checksums, signatures and SBOM)
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(apps/desktop/release/aios_*_amd64.deb apps/desktop/release/aios_*_amd64.deb.sha256 \
-                 apps/desktop/release/aios_*_amd64.deb.asc build/out/sbom/aios-linux-sbom.cdx.json)
+          files=(apps/desktop/release/aios_*_amd64.deb{,.sha256,.asc} \
+                 apps/desktop/release/aios_*_x86_64.flatpak{,.sha256,.asc} \
+                 build/out/sbom/aios-linux-sbom.cdx.json)
           gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
