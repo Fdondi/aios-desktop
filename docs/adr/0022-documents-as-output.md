@@ -38,7 +38,7 @@ must be copied exactly as written (D7, R9).
   presses Write. They can rename, reorder, add or cut parts (up to 20 sections or 40 slides).
 - **Written in parts, kept in the encrypted database (B10, D5, R6).** One request per section, or
   four slides per request. Each part reads the plan and a 60-word note of each earlier part. Each
-  finished part is committed at once to `document_versions` in chats.db (migration 0032). Stop
+  finished part is committed at once to `document_versions` in chats.db (migration 0033). Stop
   keeps what is finished, and Continue writes only what is missing (C11). A change by asking writes
   only the part named and keeps the others word for word. It makes a new version; the last 10 are
   kept (C16, F11). Nothing is written to disk until the person picks a place with Save a copy.
@@ -70,4 +70,4 @@ must be copied exactly as written (D7, R9).
   refused, A4 with the page number at the foot. Show in folder opens only copies saved in this
   session. The window never passes a path.
 - A deleted document keeps one line where its card was (`document_deleted`, R13), and a document
-  stores who it is for (`audience`, migration 0033) for the line under the title (D9).
+  stores who it is for (`audience`, migration 0034) for the line under the title (D9).
