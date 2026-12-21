@@ -110,6 +110,14 @@ ENABLED = True
 # off or send, and words always hidden.
 ORG_LOCKED: frozenset[str] = frozenset()
 ORG_HIDE: tuple[str, ...] = ()
+# Off when the organisation keeps every document on this computer (Document masking specs C13).
+LINKED_DOCUMENTS = True
+
+
+def documents_locked() -> bool:
+    """True: no document leaves. Also with masking switched off, when nothing would be hidden."""
+    return not (LINKED_DOCUMENTS and ENABLED)
+
 
 # Layer B: the entity model for names, companies and places (``entities``, spaCy's multilingual
 # WikiNER model, on this computer). Tests may swap it for a stand-in.

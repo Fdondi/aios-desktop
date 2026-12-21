@@ -7,15 +7,30 @@ value, stored encrypted with it by chat), so a name keeps its placeholder from o
 next and what Review shows is what is sent. The table is never logged or sent anywhere. Values the
 person chose to send (``Policy.send``) go as they are. ``restore`` and ``stream`` put the values
 back in the answer.
+
+A message can be made of ``Part``s, each with its own rule: typed text, a page of a document,
+a web page (Document masking specs B7). Before the request is returned it is searched once more
+for every value it hides, however it is spaced, cased or joined (B11): a copy that was missed is
+hidden, and if one is still there after that nothing is sent (``Leak``).
 """
 
+import html
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import aios_backend.privacy.rules as rules_module
 from aios_backend.privacy import names
-from aios_backend.privacy.detect import CATEGORIES, ENTITY_CATEGORIES, Span, find, generalised_age
+from aios_backend.privacy.detect import (
+    CATEGORIES,
+    ENTITY_CATEGORIES,
+    MODEL_CATEGORIES,
+    Span,
+    find,
+    generalised_age,
+)
 from aios_backend.privacy.rules import Policy, switched_off
 
 INSTRUCTION = (
@@ -26,10 +41,64 @@ INSTRUCTION = (
 _NAMES = "|".join(CATEGORIES)
 # A placeholder as a model may write it back: with or without brackets, in any case.
 _PLACEHOLDER = re.compile(rf"\[?\b({_NAMES})_(\d+)\b\]?", re.IGNORECASE)
+# What ends a web address in an answer: only these (a no-break space does not).
+_BREAK = re.compile(r"[ \t\r\n]")
+_ESCAPE = re.compile(r"\\(.)")
 # The longest a placeholder can be, with its brackets ([DATE_OF_BIRTH_123] and some room).
 HOLD = 30
 # Where letter case makes another value: two such values never share a placeholder.
 CASED = frozenset({"PASSWORD", "SECRET", "URL"})
+# The same number, however it is spaced: IT60 X054 2811 and IT60X0542811.
+NUMBERS = frozenset({"IBAN", "BANK_ACCOUNT", "CARD", "PHONE", "ID_NUMBER"})
+_MARKS = re.compile(r"[\W_]+")
+_LETTERS = re.compile(r"[^\W_]+")
+# The last check looks for values of at least this many letters and digits: a shorter one across
+# spaces and marks is too often something else ("4711" in "47.11").
+LEAK_CHARS = 5
+# What may stand between the letters of a value written another way: spaces, line breaks and
+# joining marks. Not the end of a sentence ("Ask Sara. Bianchi is a colour").
+_JOIN = re.compile(r"(?!.*\.\s)[\s\-_./'’·\u00ad\u200b]{1,8}", re.S)
+
+
+class Leak(RuntimeError):
+    """A value that should be hidden is still in the request. Never says which."""
+
+
+@dataclass(frozen=True)
+class Part:
+    """A piece of a message with its own rule. ``light``: a public web page, not searched for
+    names (R16). ``finds``: a document's private details, found when it was checked, as (start,
+    end, kind); None: the piece is searched like typed text."""
+
+    text: str
+    light: bool = False
+    finds: tuple[tuple[int, int, str], ...] | None = None
+
+
+@dataclass(frozen=True)
+class MaskedPart:
+    """A part as it is sent, with what was found in it (positions in the part as written)."""
+
+    part: Part
+    message: int
+    text: str
+    found: "list[Found]"
+
+
+def _in_address(before: str) -> bool:
+    """True when text after ``before`` belongs to a web address: a value put back there would go
+    to that site with one click (R12). The address is read as the window reads it, so one written
+    with entities or backslashes counts, and one in angle brackets goes on after a space."""
+    line = before[max(before.rfind("\n"), before.rfind("\r")) + 1 :]
+    parts = [_BREAK.split(line)[-1]]
+    plain = _ESCAPE.sub("  ", line)  # the same length, without what a backslash escapes
+    if (opened := plain.rfind("<")) > plain.rfind(">"):
+        parts.append(line[opened:])
+    return any(
+        mark in _ESCAPE.sub(r"\1", html.unescape(part)).casefold()
+        for part in parts
+        for mark in ("http://", "https://", "www.")
+    )
 
 
 @dataclass(frozen=True)
@@ -37,7 +106,7 @@ class Found:
     """One private detail found in one message: where, what kind, and what happens to it."""
 
     message: int  # index in the request's messages
-    start: int
+    start: int  # in its part; a message is one part unless ``mask`` was given ``parts``
     end: int
     category: str
     value: str
@@ -55,16 +124,21 @@ class Masked:
     sent: Counter[str] = field(default_factory=Counter)  # sent as they are, per category
     found: list[Found] = field(default_factory=list)
     new: dict[str, str] = field(default_factory=dict)  # placeholders first given in this request
+    parts: list[MaskedPart] = field(default_factory=list)  # in order, over all messages
+    repaired: int = 0  # copies only the last check found
 
-    def restore(self, text: str) -> str:
+    def restore(self, text: str, before: str = "") -> str:
         """Placeholders this request made become their values again; any other placeholder-like
-        text (unknown, or typed by the person) is left exactly as written."""
+        text (unknown, or typed by the person) is left exactly as written, and so is one inside a
+        web address (R12). ``before``: what the model wrote earlier on the same line."""
         if not self.table:
             return text
 
         def put_back(m: re.Match[str]) -> str:
-            key = f"{m.group(1).upper()}_{m.group(2)}"
-            return self.table.get(key, m.group(0))
+            value = self.table.get(f"{m.group(1).upper()}_{m.group(2)}")
+            if value is None or _in_address(before + text[: m.start()]):
+                return m.group(0)
+            return value
 
         return _PLACEHOLDER.sub(put_back, text)
 
@@ -83,6 +157,7 @@ class Restorer:
     def __init__(self, masked: Masked) -> None:
         self._masked = masked
         self._held = ""
+        self._line = ""  # the line so far, as the model wrote it
 
     def _maybe_placeholder(self, word: str) -> bool:
         upper = word.upper()
@@ -103,11 +178,16 @@ class Restorer:
             elif (m := self._WORD.search(text)) is not None and self._maybe_placeholder(m.group()):
                 cut = m.start()
         self._held = text[cut:]
-        return self._masked.restore(text[:cut])
+        return self._put_back(text[:cut])
 
     def flush(self) -> str:
         text, self._held = self._held, ""
-        return self._masked.restore(text)
+        return self._put_back(text)
+
+    def _put_back(self, text: str) -> str:
+        out = self._masked.restore(text, self._line)
+        self._line = (self._line + text).rpartition("\n")[2]
+        return out
 
 
 def _taken(texts: list[str]) -> dict[str, set[int]]:
@@ -123,6 +203,89 @@ def _category_of(key: str) -> str:
     return key.rsplit("_", 1)[0]
 
 
+def _letters(text: str) -> tuple[str, list[int]]:
+    """The letters and digits of a text in lower case, and where each stands."""
+    out: list[str] = []
+    at: list[int] = []
+    for m in _LETTERS.finditer(text):
+        word, low = m.group(), m.group().lower()
+        out.append(low if len(low) == len(word) else word)
+        at.extend(range(m.start(), m.end()))
+    return "".join(out), at
+
+
+def _plain_values(values: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """The values the last check looks for, by their letters and digits: (value, category). A
+    form with a single letter in it ("A. Rose") is left out: "a rose" is not that name."""
+    out: dict[str, tuple[str, str]] = {}
+    for value, category in values.items():
+        plain, _ = _letters(value)
+        short = category in ENTITY_CATEGORIES and any(len(w) == 1 for w in _MARKS.split(value))
+        if len(plain) >= LEAK_CHARS and not short:
+            out.setdefault(plain, (value, category))
+    return out
+
+
+def _written_otherwise(
+    text: str, values: dict[str, tuple[str, str]]
+) -> list[tuple[int, int, str, str]]:
+    """Every place a value stands in the text, ignoring capitals, spaces, line breaks and joining
+    marks: (start, end, value, category)."""
+    plain, at = _letters(text)
+    hits: list[tuple[int, int, str, str]] = []
+    for wanted, (value, category) in values.items():
+        i = plain.find(wanted)
+        if i < 0:
+            continue
+        number = len(wanted) >= 8 and any(c.isdigit() for c in wanted)
+        one_word = category in ENTITY_CATEGORIES and len(value.split()) == 1
+        while i >= 0:
+            stand = at[i : i + len(wanted)]
+            start, end = stand[0], stand[-1] + 1
+            i = plain.find(wanted, i + 1)
+            if not number and (text[start - 1 : start].isalnum() or text[end : end + 1].isalnum()):
+                continue  # inside another word
+            gaps = {text[a + 1 : b] for a, b in pairwise(stand) if b > a + 1}
+            if one_word and not gaps:
+                continue  # a name that is also a word: the finder decided by its capitals
+            if all(gap in value or _JOIN.fullmatch(gap) for gap in gaps):
+                hits.append((start, end, value, category))
+    return hits
+
+
+def _inside(start: int, end: int, other: tuple[int, int, str, str]) -> bool:
+    return other[0] <= start and end <= other[1] and (start, end) != other[:2]
+
+
+def _repair(spans: list[Span], hits: list[tuple[int, int, str, str]]) -> list[Span]:
+    """The spans with the missed copies added. One that covers part of a copy (the surname of a
+    full name written across two lines) gives way to the whole copy."""
+    out = list(spans)
+    for start, end, _value, category in sorted(hits, key=lambda h: h[0] - h[1]):
+        out = [s for s in out if not (start <= s.start and s.end <= end)]
+        for s in out:  # what is hidden already stays, the rest of the copy is added
+            if s.start < end and s.end > start:
+                start, end = (s.end, end) if s.start <= start else (start, s.start)
+        if start < end:
+            out.append(Span(start, end, category, 0))
+    return sorted(out, key=lambda s: s.start)
+
+
+def _in_request(known: dict[str, str], texts: list[str]) -> dict[str, str]:
+    """The details of the documents that can be in this request: a word of theirs is in it, or
+    the number is, however it is spaced. A long customer list then costs nothing."""
+    if not known:
+        return {}
+    words = {w for text in texts for w in _MARKS.split(text.casefold()) if w}
+    plain = "\0".join(_letters(text)[0] for text in texts)
+    return {
+        value: category
+        for value, category in known.items()
+        if any(w in words for w in _MARKS.split(value.casefold()) if len(w) > 2 or w.isdigit())
+        or (any(c.isdigit() for c in value) and _letters(value)[0] in plain)
+    }
+
+
 def mask(
     messages: list[dict[str, str]],
     rules: Policy | None = None,
@@ -130,13 +293,18 @@ def mask(
     instruct: bool = True,
     table: dict[str, str] | None = None,
     first: str | None = None,
+    parts: dict[str, list[Part]] | None = None,
+    known: dict[str, str] | None = None,
 ) -> Masked:
     """Mask every message of one request. With nothing to hide, the messages are returned as
     they are and no instruction is added. ``rules``: switched-off categories, the word lists and
     the values to send as they are (default: everything masked). ``instruct``: tell the model to
     keep placeholders (a chat model; a video prompt gets no instruction). ``table``: placeholders
     the conversation already gave (kept). ``first``: the person's new message; its new values are
-    numbered first, so Review (which shows that message alone) numbers them as the send does."""
+    numbered first, so Review (which shows that message alone) numbers them as the send does.
+    ``parts``: what a message is made of, by its content; parts that do not make up the content
+    are ignored, and it is searched as typed text. ``known``: the private details of the
+    documents in the request (value -> category), hidden wherever they appear."""
     rules = rules or Policy()
     entities = rules_module.ENTITIES
     if not rules_module.ENABLED:
@@ -144,6 +312,12 @@ def mask(
         # organisation locked are still hidden; names need no entity model then.
         rules, entities = switched_off(rules), None
     contents = [str(m.get("content", "")) for m in messages]
+    units: list[tuple[int, Part]] = []
+    for index, content in enumerate(contents):
+        made = (parts or {}).get(content, [])
+        whole = "".join(p.text for p in made) == content
+        units += [(index, p) for p in (made if made and whole else [Part(content)])]
+    texts = [p.text for _, p in units]
     send = {v.strip().casefold() for v in rules.send if v.strip()}
     stored = {k: v for k, v in (table or {}).items() if _category_of(k) in CATEGORIES}
     # The spelling a placeholder stands for: the first one seen of a value, whatever its case
@@ -152,6 +326,8 @@ def mask(
     spelling: dict[tuple[str, str], str] = {}
 
     def fold(category: str, value: str) -> tuple[str, str]:
+        if category in NUMBERS:
+            return category, _MARKS.sub("", value).casefold()
         return category, value if category in CASED else value.strip().casefold()
 
     def canon(category: str, value: str) -> str:
@@ -170,27 +346,35 @@ def mask(
             read[text] = list(entities(text)) if entities is not None else []
         return read[text]
 
-    def spans_of(text: str, known: dict[str, str]) -> list[Span]:
+    def spans_of(part: Part, known: dict[str, str]) -> list[Span]:
+        finder: Callable[[str], list[tuple[int, int, str]]] | None
+        finder = entities_of if entities is not None and not part.light else None
+        if part.finds is not None:  # read when the document was checked
+            finds = [f for f in part.finds if f[2] in MODEL_CATEGORIES]
+            finder = lambda _text: finds  # noqa: E731
         return find(
-            text,
+            part.text,
             hide=rules.hide,
             allow=rules.allow,
             off=rules.off,
-            entities=entities_of if entities is not None else None,
+            entities=finder,
             health=rules.health,
             known=known,
             keep=rules.locked,
             org_hide=rules.org_hide,
-            light_off=rules.light_off,
+            light_off=rules.light_off | (rules_module.LIGHT_RULE_OFF if part.light else set()),
         )
 
     # What the conversation already hides is found wherever it appears; so is every value found
     # once in this request (a second pass), so no copy of it goes out, and every form of a name
     # (B9). A single word only the entity model found is hidden where it stands (B10).
     seen = {v: _category_of(k) for k, v in stored.items()}
-    known = {v: c for v, c in seen.items() if not sendable(c, v)}
-    found = [spans_of(text, known) for text in contents]
-    for text, spans in zip(contents, found, strict=True):
+    kept = {v: c for v, c in seen.items() if not sendable(c, v)}
+    found = [spans_of(part, kept) for _, part in units]
+    for value, category in _in_request(known or {}, texts).items():
+        if category in CATEGORIES and (category not in rules.off or rules.fixed(category, value)):
+            seen.setdefault(value, category)
+    for text, spans in zip(texts, found, strict=True):
         for span in spans:
             if span.category != "AGE":
                 seen.setdefault(text[span.start : span.end], span.category)
@@ -198,25 +382,54 @@ def mask(
     # this request may be a form of a name and get that name's.
     for key, value in stored.items():
         spelling.setdefault(fold(_category_of(key), value), value)
-    forms = names.linked(seen, contents, stored.values())
+    forms = names.linked(seen, texts, stored.values())
     for form, (name, category) in forms.items():
         spelling.setdefault(fold(category, form), canon(category, name))
     for value, category in seen.items():
         spelling.setdefault(fold(category, value), value)
-    more = dict(known)
+    more = dict(kept)
     for value, category in (*seen.items(), *((f, c) for f, (_n, c) in forms.items())):
         lone = category in ENTITY_CATEGORIES and len(value.split()) == 1 and value not in forms
         if not lone and not sendable(category, value):
             more.setdefault(value, category)
-    if len(more) > len(known):
-        found = [spans_of(text, more) for text in contents]
+    if len(more) > len(kept):
+        found = [spans_of(part, more) for _, part in units]
+
+    # The last check (B11): copies of a hidden value the finders missed, because of a line break,
+    # double spaces or joining marks.
+    allowed = {a.strip().casefold() for a in rules.allow}
+    checked = _plain_values(
+        {
+            value: category
+            for value, category in more.items()
+            if rules.fixed(category, value)
+            or (category not in rules.off and value.strip().casefold() not in allowed)
+        }
+    )
+    repaired = 0
+    for i, text in enumerate(texts):
+        missed = [
+            hit
+            for hit in _written_otherwise(text, checked)
+            if not any(s.start <= hit[0] and hit[1] <= s.end for s in found[i])
+        ]
+        if not missed:
+            continue
+        for start, end, value, category in missed:
+            spelling.setdefault(fold(category, text[start:end]), canon(category, value))
+        found[i] = _repair(found[i], missed)
+        repaired += len({h[:2] for h in missed if not any(_inside(*h[:2], m) for m in missed)})
+        for start, end, _value, _category in missed:
+            shown = [n for n in range(start, end) if text[n].isalnum()]
+            if not all(any(s.start <= n < s.end for s in found[i]) for n in shown):
+                raise Leak("a hidden value is still in the request")
 
     used = _taken(contents)
     by_value: dict[tuple[str, str], str] = {}
     for key, value in stored.items():
         by_value.setdefault((_category_of(key), value), key)
         used.setdefault(_category_of(key), set()).add(int(key.rsplit("_", 1)[1]))
-    out = Masked(messages=[])
+    out = Masked(messages=[], repaired=repaired)
 
     def placeholder(category: str, value: str) -> str:
         value = canon(category, value)
@@ -234,7 +447,9 @@ def mask(
     # The new message's values are numbered first, in the order the person wrote them. A value
     # sent as it is keeps its number free, so the others do not change when the person chooses.
     if first:
-        for span in spans_of(first, more):
+        typed = next((n for n in reversed(range(len(texts))) if first in texts[n]), None)
+        for span in found[typed] if typed is not None else spans_of(Part(first), more):
+            first = texts[typed] if typed is not None else first
             value = first[span.start : span.end]
             if span.category == "AGE":
                 continue
@@ -249,19 +464,20 @@ def mask(
 
     counted: set[str] = set()
     sent_seen: set[tuple[str, str]] = set()
-    masked_contents: list[str] = []
-    for index, (text, spans) in enumerate(zip(contents, found, strict=True)):
-        parts: list[str] = []
+    masked_contents = [""] * len(contents)
+    for (index, part), spans in zip(units, found, strict=True):
+        text, before = part.text, len(out.found)
+        pieces: list[str] = []
         last = 0
         for span in spans:
-            parts.append(text[last : span.start])
+            pieces.append(text[last : span.start])
             value = text[span.start : span.end]
             if span.category == "AGE":
-                parts.append(generalised_age(value))
+                pieces.append(generalised_age(value))
                 out.counts["AGE"] += 1
                 out.found.append(Found(index, span.start, span.end, "AGE", value, None, "age"))
             elif sendable(span.category, value):
-                parts.append(value)
+                pieces.append(value)
                 if (span.category, value.casefold()) not in sent_seen:
                     sent_seen.add((span.category, value.casefold()))
                     out.sent[span.category] += 1
@@ -274,13 +490,17 @@ def mask(
                 if key not in counted:
                     counted.add(key)
                     out.counts[span.category] += 1
-                parts.append(f"[{key}]")
+                pieces.append(f"[{key}]")
                 out.found.append(
                     Found(index, span.start, span.end, span.category, value, key, "hidden")
                 )
             last = span.end
-        parts.append(text[last:])
-        masked_contents.append("".join(parts))
+        pieces.append(text[last:])
+        sent = "".join(pieces)
+        if _written_otherwise(_PLACEHOLDER.sub("\0", sent), checked):
+            raise Leak("a hidden value is still in the request")
+        masked_contents[index] += sent
+        out.parts.append(MaskedPart(part, index, sent, out.found[before:]))
 
     if masked_contents == contents:
         out.messages = [dict(m) for m in messages]

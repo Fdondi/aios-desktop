@@ -121,37 +121,42 @@ def written_model(info: ModelInfo) -> ModelInfo:
     return ModelInfo(LIBRARY_MODEL, info.context_length, LIBRARY_MODEL)
 
 
-def marked(message: Message) -> bool:
-    """An answer written from documents (R3): it stays behind when the conversation moves to
-    another model."""
-    if not message.knowledge:
-        return False
+def _meta(message: Message) -> dict[str, Any]:
     try:
-        meta = json.loads(message.knowledge)
+        meta = json.loads(message.knowledge or "{}")
     except ValueError:
-        return False
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def marked(message: Message) -> bool:
+    """An answer the local AI wrote from documents (R3): it stays behind when the conversation
+    moves to another model. One a linked model wrote ("linked") does not: it was written from
+    parts that were allowed to leave, and goes masked like the rest (Document masking C17)."""
+    meta = _meta(message)
     # "added": the person chose to send this answer to the other model too (R3). "from_files": an
     # answer the local AI wrote from files of the conversation (Files in a conversation R11).
-    return bool(meta.get("used") or meta.get("from_files")) and not meta.get("added")
+    written = bool(meta.get("used") or meta.get("from_files"))
+    return written and not meta.get("added") and not meta.get("linked")
 
 
-def _earlier(history: list[Message]) -> tuple[str | None, list[str]]:
+def asks_summary(question: str) -> bool:
+    return _SUMMARY.search(question) is not None
+
+
+def earlier(history: list[Message]) -> tuple[str | None, list[str]]:
     """The question before this one and the files its answer used, if it used documents."""
     for i in range(len(history) - 1, 0, -1):
         m = history[i]
         if m.role == "assistant" and history[i - 1].role == "user":
-            if not marked(m):
+            if not (marked(m) or _meta(m).get("linked")):
                 return None, []
             return history[i - 1].content, _source_docs(m)
     return None, []
 
 
 def _source_docs(message: Message) -> list[str]:
-    try:
-        meta = json.loads(message.knowledge or "{}")
-    except ValueError:
-        return []
-    docs = meta.get("doc_ids")
+    docs = _meta(message).get("doc_ids")
     return [d for d in docs if isinstance(d, str)] if isinstance(docs, list) else []
 
 
@@ -171,7 +176,7 @@ def plan(
     if saving.asks_saved(question):  # "What did I save last week?": a list, by code (v1.1 B20)
         return _saved_list(session, question, provider)
     where = search.scope(session, collection)
-    previous, earlier_docs = _earlier(history)
+    previous, earlier_docs = earlier(history)
     scored = search.named_scored(session, question, where)
     top = scored[0][0] if scored else 0.0
     names = _one_per_group([d for s, d in scored if s >= top - 1e-9])
@@ -233,8 +238,8 @@ def plan(
             f"Yes. AIOS can use the {cover.ready} document{'s' if cover.ready != 1 else ''} in "
             "My secure knowledge that are ready, on this computer"
             + (f" ({cover.waiting} still being read)" if cover.waiting else "")
-            + ". Ask about anything in them, or choose files under Use my knowledge. Your "
-            "documents never leave this computer."
+            + ". Ask about anything in them, or choose files under Use my knowledge. Nothing "
+            "from them leaves this computer unless you allow it."
         )
         return Plan(Kind.ANSWER, written=text, meta={**meta, "kind": "answer", "used": False})
     if asks_count(question):  # a count comes from the catalogue, by code (R7)

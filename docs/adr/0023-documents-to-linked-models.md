@@ -1,0 +1,57 @@
+# ADR 0023 — Documents to linked AI models: two stores, one door
+
+**Status:** proposed · **Date:** 2026-12-21
+
+**Context.** Until now no text of My secure knowledge, and no text of a file added to a
+conversation, reached a linked AI model. The spec "Document masking v1.0" (F1–F14, R1–R18,
+B1–B21, C1–C23, T1–T22) lets the person allow it, by collection and by question, with private
+details hidden. It rests on two decisions that need approval: D1 (documents may leave, by
+collection) and D2 (nothing from a Restricted project leaves). This ADR changes ADR 0021, which
+kept both kinds of text on this computer until D1.
+
+**Decision.**
+- **Two stores, one door.** `chat_files` and `knowledge_docs` stay apart. `library/door.py` is the
+  only code that hands text of either to a request for a linked model. It checks the gates each
+  time: the collection is switched on and not locked by the organisation, the project is not
+  Restricted, the document is not held back, and its private details were found by the detector in
+  use. The refusals of the local path (`_knowledge_note`, `documents.plan`) stay as they were: on
+  a linked model they give nothing.
+- **The door is in `library/`, not in `apps/knowledge` as the spec says.** Chat calls it, and apps
+  never import each other (import-linter). The reader moved there for the same reason.
+- **Private details are found before a question, not during one.** A background check
+  (`apps/knowledge/finds.py`) reads each ready document once with the current detector and keeps
+  what it found in `knowledge_finds`. A file of a conversation keeps its own (`chat_files.finds`).
+  The check runs while an AI model is linked, gives way to answers, and starts again when the
+  detector changes. Without a linked model it does not run: the names model takes several hundred
+  MB of memory for something nobody asked for.
+- **Prepared, then sent.** The preview makes the whole request and masks it. It is kept in memory
+  for ten minutes, once per conversation. The send names it (`prepared_id`), makes the request
+  again, with every gate, and compares the parts and the question with what was shown. If one byte
+  differs, nothing is sent and the person is asked again (`prepare_again`). Making it again,
+  rather than keeping the text, means a document released or removed in between is noticed.
+- **Every send asks.** Without a `prepared_id` no document text goes, whatever the window sends.
+- **One table for the request.** The question, the history, the parts and the web pages are masked
+  together (`privacy.mask` with `Part`), so a person has one placeholder everywhere. Web pages get
+  the lighter rule: public names stay, what the conversation hides is hidden there too.
+- **A last check.** The masked request is searched for every hidden value, ignoring case, spaces,
+  line breaks and joining marks. What it finds is hidden and counted in the log
+  (`masking_repaired`). If a value cannot be hidden, nothing is sent.
+- **What the model gets is plain.** "Document 1, page 4" or "File 1": no file name, no notes the
+  local AI wrote, at most 8,000 tokens of library text and 50,000 of files.
+- **The record holds no real value.** `masking_parts` keeps each part as it was sent, with
+  placeholders. It belongs to the message and to the document or file, so removing either removes
+  the text in the same step (R15).
+
+**What this does not do.** Masking hides what AIOS recognises; the rest of the text is sent, and
+the screens say so. A linked model gets no tools, and AIOS opens no address for it. Text that was
+sent unhidden can still be put into a link by the model, and goes to that site if the person opens
+it; a placeholder inside a link's address is never replaced (R12). A tool that opens addresses for
+a linked model would need its own decision, with a fixed list of places it may reach.
+
+**Consequences.**
+- Migration 0033: `knowledge_finds`, `masking_parts`, and columns on `knowledge_docs`,
+  `knowledge_scopes` and `chat_files`.
+- `linked_documents: false` in `operator.json` keeps documents and files here for everyone. So does
+  switching prompt masking off: unmasked documents never leave.
+- New projects start Restricted today, so with D2 their documents never leave until the person
+  changes the class. The spec leaves the default for a new project open.

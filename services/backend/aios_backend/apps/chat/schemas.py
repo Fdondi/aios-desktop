@@ -111,6 +111,7 @@ class MessageOut(BaseModel):
     # many the person chose to send as they are (prompt masking). None when it was not sent there.
     hidden: int | None = None
     sent_as_is: int | None = None
+    parts_sent: int | None = None  # parts of documents that went with it (Document masking F12)
     # An answer that used the web (F7): the pages AIOS gave the AI and the words searched.
     web: "WebOut | None" = None
     # An answer from My secure knowledge (whole-library spec F8, R3): the kind of question
@@ -212,6 +213,8 @@ KnowledgeMode = Literal["auto", "chosen", "off"]
 
 
 class SendIn(BaseModel):
+    # The request the person was shown, with parts of documents (``MaskPreviewOut.prepared_id``).
+    prepared_id: str | None = Field(default=None, max_length=64)
     text: str = Field(min_length=1, max_length=200_000)
     # Documents from My secure knowledge to answer from; their text goes with the question.
     knowledge_ids: list[str] = Field(default_factory=list, max_length=50)
@@ -233,6 +236,8 @@ class SendIn(BaseModel):
 
 
 class RegenerateIn(BaseModel):
+    # The request the person was shown, with parts of documents (``MaskPreviewOut.prepared_id``).
+    prepared_id: str | None = Field(default=None, max_length=64)
     # "Allow once" for asking a linked resource again.
     allowed: bool = False
     # Documents from My secure knowledge to ask it with again (those chosen in the composer).
@@ -330,6 +335,41 @@ class MaskMessage(BaseModel):
     segments: list[MaskSegment]
 
 
+class MaskPart(BaseModel):
+    """A part of a document as the linked model gets it (Document masking F10), under its plain
+    label. ``name``: the document's own name, shown on this computer only."""
+
+    label: str
+    doc_id: str | None = None
+    name: str | None = None
+    segments: list[MaskSegment]
+
+
+class MaskDocument(BaseModel):
+    """A document parts of which would be sent, with how many details are hidden in it (F9)."""
+
+    doc_id: str
+    name: str
+    hidden: int
+
+
+class MaskBlocked(BaseModel):
+    """A document the person chose that may not leave, and the gate that is closed (F14)."""
+
+    doc_id: str
+    name: str
+    reason: Literal[
+        "locked",
+        "restricted",
+        "collection_off",
+        "password",
+        "health",
+        "kept",
+        "unchecked",
+        "removed",
+    ]
+
+
 class MaskDetail(BaseModel):
     """One private detail found, with its real value (shown only on this computer)."""
 
@@ -351,6 +391,12 @@ class MaskPreviewIn(BaseModel):
     send_once: list[str] = Field(default_factory=list, max_length=200)
     resource_id: str | None = Field(default=None, max_length=64)
     model_id: str | None = Field(default=None, max_length=100)
+    # The documents of the question (send, regenerate), as they will be sent with it.
+    knowledge_ids: list[str] | None = Field(default=None, max_length=50)
+    knowledge_mode: KnowledgeMode | None = None
+    collection: str | None = Field(default=None, min_length=1, max_length=260)
+    # The files of the conversation it is sent with (send; Ask again uses the same ones).
+    attachment_ids: list[str] | None = Field(default=None, max_length=10)
 
 
 class MaskPreviewOut(BaseModel):
@@ -361,6 +407,14 @@ class MaskPreviewOut(BaseModel):
     sent: int
     counts: dict[str, int]  # hidden per category
     password: bool  # a password or key was found (always hidden)
+    # Documents (Document masking specs v1.0). ``prepared_id``: this request, kept for ten
+    # minutes; a send that names it sends exactly these parts (B12). Without it none are sent.
+    documents: list[MaskDocument] = Field(default_factory=list)
+    parts: list[MaskPart] = Field(default_factory=list)
+    prepared_id: str | None = None
+    part_tokens: int = 0  # about how many tokens the parts add
+    left_out: int = 0  # documents that matched and stay on this computer (F13)
+    blocked: list[MaskBlocked] = Field(default_factory=list)
 
 
 class MaskChoiceIn(BaseModel):
@@ -384,6 +438,7 @@ class MaskRecordOut(BaseModel):
     model_id: str | None
     model_name: str | None
     text: list[MaskSegment]
+    parts: list[MaskPart] = Field(default_factory=list)  # the parts of documents with it
     placeholders: list[MaskPlaceholder]
     hidden: int
     sent_as_is: int

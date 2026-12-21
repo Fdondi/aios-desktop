@@ -13,6 +13,7 @@ A question becomes an FTS5 query of quoted words only, so no question can break 
 Everything happens on this computer, inside the encrypted chats.db; nothing is logged.
 """
 
+import json
 import math
 import re
 from collections.abc import Iterable, Sequence
@@ -146,6 +147,8 @@ class Scope:
 
     off: frozenset[str] = frozenset()
     only: str | None = None
+    # Only these documents: the ones that may go to a linked model (``library.door``).
+    among: frozenset[str] | None = None
 
     def allows(self, collection: str) -> bool:
         if self.only is not None:
@@ -222,7 +225,8 @@ def catalogue_docs(session: Session, where: Scope, ready_only: bool = True) -> l
         stmt = stmt.where(KnowledgeDoc.collection == where.only)
     elif where.off:
         stmt = stmt.where(KnowledgeDoc.collection.not_in(where.off))
-    return [_doc(r) for r in session.execute(stmt).all()]
+    docs = [_doc(r) for r in session.execute(stmt).all()]
+    return docs if where.among is None else [d for d in docs if d.id in where.among]
 
 
 def coverage(session: Session, where: Scope) -> Coverage:
@@ -407,6 +411,9 @@ def keyword(
     for i, name in enumerate(sorted(where.off)):
         clauses.append(f"d.collection != :off{i}")
         params[f"off{i}"] = name
+    if where.among is not None:
+        clauses.append("d.id IN (SELECT value FROM json_each(:among))")
+        params["among"] = json.dumps(sorted(where.among))
     if doc_ids is not None:
         if not doc_ids:
             return []

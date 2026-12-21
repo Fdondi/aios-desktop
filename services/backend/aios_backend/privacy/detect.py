@@ -12,6 +12,7 @@ import math
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 
 # Earlier tiers win where two finds overlap (spec section 6): secrets and passwords > card, IBAN,
 # ID > email, phone, URL > always-hide list > entity model. Inside a tier the longer span wins,
@@ -40,8 +41,10 @@ TIER = {
 CATEGORIES = tuple(c for c in TIER if c != "AGE")
 # Found by the entity model (layer B).
 ENTITY_CATEGORIES = ("PERSON", "COMPANY", "PLACE")
+# What an entity model may find: also street addresses and dates of birth the patterns miss.
+MODEL_CATEGORIES = (*ENTITY_CATEGORIES, "ADDRESS", "DATE_OF_BIRTH")
 
-# An entity model: text -> (start, end, category) with category in ENTITY_CATEGORIES.
+# An entity model: text -> (start, end, category) with category in MODEL_CATEGORIES.
 EntityFinder = Callable[[str], Iterable[tuple[int, int, str]]]
 
 
@@ -404,6 +407,11 @@ FINDERS: list[Callable[[str], Iterator[tuple[int, int, str]]]] = [
 def _word_list(terms: Iterable[str], cased: bool = False) -> re.Pattern[str] | None:
     """Exact, case-insensitive, whole-word matches of the terms (longest first). ``cased``: only
     as written, capitalised or in capitals (a name that is also a word: Rose, not "a rose")."""
+    return _word_pattern(frozenset(terms), cased)
+
+
+@lru_cache(maxsize=16)  # the same values are looked for in every part of a request
+def _word_pattern(terms: frozenset[str], cased: bool) -> re.Pattern[str] | None:
     clean = {t.strip() for t in terms if t.strip()}
     if cased:
         clean = {f for t in clean for f in (t, t.upper(), t[:1].upper() + t[1:].lower())}
@@ -458,7 +466,7 @@ def find(
         )
     if entities is not None:
         finders.append(
-            (lambda t: ((s, e, c) for s, e, c in entities(t) if c in ENTITY_CATEGORIES), False)
+            (lambda t: ((s, e, c) for s, e, c in entities(t) if c in MODEL_CATEGORIES), False)
         )
     by_category: dict[str, list[str]] = {}
     for value, category in (known or {}).items():

@@ -7,8 +7,12 @@
  * the backend), and Review lets the person change that. Details they choose to send this time
  * only come back with the answer (``sendOnce``). If the check cannot be made, nothing is asked
  * and nothing is sent ("failed").
+ *
+ * Documents (Document masking specs F9 to F11): the question names each document parts of which
+ * would go, and the answer carries the request that was shown (``preparedId``), so exactly that is
+ * sent. "Answer on this computer" (``here``) asks the local AI instead.
  */
-import type { MaskPreview } from '@aios/bridge-contract'
+import type { KnowledgeMode, MaskPreview } from '@aios/bridge-contract'
 import { errorCode } from '@aios/bridge-contract'
 import { bridge } from '@/bridge'
 import { useStore } from './store'
@@ -16,6 +20,18 @@ import { useStore } from './store'
 export interface AllowOnceAnswer {
   allowed: boolean
   sendOnce: string[]
+  /** The request with parts of documents, as it was shown. */
+  preparedId?: string
+  /** Answer on this computer instead. Nothing is sent. */
+  here?: boolean
+}
+
+/** The documents a question is asked with: Use my knowledge, as chosen in the composer. */
+export interface QuestionDocuments {
+  ids: string[]
+  mode?: KnowledgeMode
+  /** The files of the conversation that go with it. */
+  files?: string[]
 }
 
 export interface AllowOnceQuestion {
@@ -23,6 +39,7 @@ export interface AllowOnceQuestion {
   again: boolean
   /** The new message (a send), or null (Ask again: the last question). */
   text: string | null
+  documents?: QuestionDocuments
   /** What will be hidden; null when the backend has no masking preview to give. */
   preview: MaskPreview | null
   sendOnce: string[]
@@ -32,12 +49,15 @@ export interface AllowOnceQuestion {
 let pending: ((answer: AllowOnceAnswer) => void) | null = null
 
 /** The preview for a send or Ask again; "failed" when the check could not be made. */
-export async function maskPreview(conversationId: string, again: boolean, text: string | null, sendOnce: string[] = []): Promise<MaskPreview | null | 'failed'> {
+export async function maskPreview(conversationId: string, again: boolean, text: string | null, sendOnce: string[] = [], documents: QuestionDocuments = { ids: [] }): Promise<MaskPreview | null | 'failed'> {
   try {
     return await bridge().conversations.maskingPreview(conversationId, {
       scope: again ? 'regenerate' : 'send',
       ...(text !== null ? { text } : {}),
       ...(sendOnce.length ? { send_once: sendOnce } : {}),
+      ...(documents.ids.length ? { knowledge_ids: documents.ids } : {}),
+      ...(documents.mode ? { knowledge_mode: documents.mode } : {}),
+      ...(documents.files?.length ? { attachment_ids: documents.files } : {}),
     })
   } catch (err) {
     return errorCode(err) === 'masking_failed' ? 'failed' : null
@@ -45,24 +65,24 @@ export async function maskPreview(conversationId: string, again: boolean, text: 
 }
 
 /** Ask the person; resolves with "Allow once" or "Stay on this computer", or "failed". */
-export async function askAllowOnce(conversationId: string, again = false, text: string | null = null, review = false): Promise<AllowOnceAnswer | 'failed'> {
+export async function askAllowOnce(conversationId: string, again = false, text: string | null = null, review = false, documents: QuestionDocuments = { ids: [] }): Promise<AllowOnceAnswer | 'failed'> {
   pending?.({ allowed: false, sendOnce: [] }) // an older question that was never answered counts as no
   pending = null
-  const preview = await maskPreview(conversationId, again, text)
+  const preview = await maskPreview(conversationId, again, text, [], documents)
   if (preview === 'failed') return 'failed'
   const shown = preview?.applies ? preview : null
-  useStore.setState({ allowOnce: { conversation_id: conversationId, again, text, preview: shown, sendOnce: [], view: review && shown ? 'review' : 'ask' } })
+  useStore.setState({ allowOnce: { conversation_id: conversationId, again, text, documents, preview: shown, sendOnce: [], view: review && shown ? 'review' : 'ask' } })
   return new Promise((resolve) => {
     pending = resolve
   })
 }
 
-export function answerAllowOnce(allowed: boolean): void {
+export function answerAllowOnce(allowed: boolean, here = false): void {
   const question = useStore.getState().allowOnce
   useStore.setState({ allowOnce: null })
   const resolve = pending
   pending = null
-  resolve?.({ allowed, sendOnce: allowed ? (question?.sendOnce ?? []) : [] })
+  resolve?.({ allowed, sendOnce: allowed ? (question?.sendOnce ?? []) : [], here, ...(allowed && question?.preview?.prepared_id ? { preparedId: question.preview.prepared_id } : {}) })
 }
 
 /** Change the question while it is open (Review: a choice, a view). */

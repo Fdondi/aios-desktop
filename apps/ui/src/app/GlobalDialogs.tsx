@@ -13,6 +13,7 @@ import { ConfirmDialog, Dialog } from '@/components/ui/overlays'
 import { Button } from '@/components/ui/button'
 import { RadioCard, RadioGroup } from '@/components/ui/fields'
 import { Callout } from '@/components/ui/feedback'
+import { MaskDocuments } from '@/features/chat/masking/MaskDocuments'
 import { MaskReview } from '@/features/chat/masking/MaskReview'
 import { MaskSummary } from '@/features/chat/masking/MaskSummary'
 import { applyHide, applyPick } from '@/features/chat/masking/choices'
@@ -143,7 +144,8 @@ function AllowOnceDialog() {
   const listed = priceList?.providers.find((p) => p.id === linked?.id)?.models.find((m) => m.id === model?.id)
   const priceIn = linkedModel?.price_in ?? listed?.price_in ?? null
   const priceOut = linkedModel?.price_out ?? listed?.price_out ?? null
-  const cost = priceIn !== null && priceOut !== null ? estimateCost(history, priceIn, priceOut) : null
+  const documents = prompt?.preview?.documents ?? []
+  const cost = priceIn !== null && priceOut !== null ? estimateCost(history, priceIn, priceOut, prompt?.preview?.part_tokens) : null
   const short = entry?.short ?? 'the provider'
   const target = linked?.name ?? entry?.name ?? 'the cloud AI model'
   const [busy, setBusy] = useState(false)
@@ -155,7 +157,7 @@ function AllowOnceDialog() {
   // A choice in Review: kept (or sent once), then the preview is asked for again.
   const refresh = async (sendOnce: string[]) => {
     if (!prompt) return
-    const next = await maskPreview(prompt.conversation_id, prompt.again, prompt.text, sendOnce)
+    const next = await maskPreview(prompt.conversation_id, prompt.again, prompt.text, sendOnce, prompt.documents)
     updateAllowOnce({ sendOnce, ...(next && next !== 'failed' && next.applies ? { preview: next } : {}) })
   }
 
@@ -198,8 +200,20 @@ function AllowOnceDialog() {
         if (!o) answerAllowOnce(false)
       }}
       eyebrow="This will leave your computer"
-      title={`Send ${pluralise(sent, 'message')} from “${title}” to ${name}${where}?`}
-      description="Only this conversation goes, and only this time. Activity keeps a note of it."
+      title={documents.length ? `Send parts of ${pluralise(documents.length, 'document')} to ${name}${where}?` : `Send ${pluralise(sent, 'message')} from “${title}” to ${name}${where}?`}
+      description={
+        documents.length
+          ? `They go with ${pluralise(sent, 'message')} from “${title}”, and only this time. Activity keeps a note of it.`
+          : 'Only this conversation goes, and only this time. Activity keeps a note of it.'
+      }
+      extra={
+        (documents.length > 0 || !!preview?.blocked?.length) && (
+          <Button variant="ghost" onClick={() => answerAllowOnce(false, true)}>
+            Answer on this computer
+          </Button>
+        )
+      }
+      width={documents.length || preview?.blocked?.length ? 'md' : 'sm'}
       confirmLabel="Allow once"
       cancelLabel="Stay on this computer"
       onConfirm={() => answerAllowOnce(true)}
@@ -212,6 +226,7 @@ function AllowOnceDialog() {
           </p>
         </div>
       )}
+      {preview && <MaskDocuments preview={preview} onReleased={() => refresh(prompt?.sendOnce ?? [])} />}
       {preview && (
         <div className="mb-3">
           <MaskSummary preview={preview} target={target} onReview={() => updateAllowOnce({ view: 'review' })} />
@@ -234,10 +249,11 @@ const roughTokens = (text: string) => Math.ceil(text.length / 4)
 const ANSWER_TOKENS = 500
 
 /**
- * AIOS's estimate before anything is sent: the conversation read again, plus a typical answer, at
+ * AIOS's estimate before anything is sent: the conversation read again, the parts of documents
+ * that go with it, plus a typical answer, at
  * the provider's list price per million tokens. The answer's real count comes back with it.
  */
-function estimateCost(history: { content: string }[], priceIn: number, priceOut: number): number {
-  const read = history.reduce((n, m) => n + roughTokens(m.content), 0) + 200
+function estimateCost(history: { content: string }[], priceIn: number, priceOut: number, partTokens = 0): number {
+  const read = history.reduce((n, m) => n + roughTokens(m.content), 0) + 200 + partTokens
   return (read * priceIn + ANSWER_TOKENS * priceOut) / 1_000_000
 }
