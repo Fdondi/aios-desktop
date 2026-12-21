@@ -23,7 +23,8 @@ export interface BackendLocation {
  * next to `windows.ts` (`linux.ts`), registered in `index.ts` (docs/platforms.md).
  */
 export interface DesktopPlatform {
-  /** Same ids as the Python platform layer: "windows", "linux", later e.g. "macos". */
+  /** Same ids as the Python platform layer: "windows", "linux", "linux-flatpak",
+   * later e.g. "macos". */
   readonly id: string;
   /** True only for an OS AIOS ships for. The installed app refuses to start on any other. */
   readonly shipped: boolean;

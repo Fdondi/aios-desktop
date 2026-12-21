@@ -216,6 +216,9 @@ Implemented once in `aios_common.asgi_auth.LoopbackTokenMiddleware`, before rout
   however it ends. Because the signal follows the thread that started the child, every child is
   started from one thread that lives as long as the backend; `preexec_fn` is never used. On an
   orderly shutdown the backend still stops each child it started.
+  **Flatpak** (ADR 0022, awaiting the security review): the runtime has no `setpriv`, so its
+  `/usr/bin/python3 -IS` makes the same `PR_SET_PDEATHSIG` call and then replaces itself with the
+  program (same PID). If the call fails the program does not start.
 - **IPC-51** Electron main stops the backend when the app quits. The backend also exits when
   its parent process is gone, so a crashed Electron main cannot leave it running.
 - **IPC-52** At start-up the backend ends llama-server processes left over from a crash
@@ -287,6 +290,7 @@ tests close the rule; the rule is binding from the freeze regardless.
 | IPC-40, IPC-41, IPC-42 evidence writer | writer start-up, auth and API tests (F-01) | pending F-01 |
 | IPC-50 to IPC-53 lifetime | IPC-50: `test_engine_launcher.py::test_ipc_50_closing_the_job_kills_its_processes`, `test_engine_lifetime.py::test_ac_09_no_engine_remains_after_the_backend_is_killed` (Windows CI, real engine, backend hard-killed), `test_engine_answers.py::test_engine_stops_with_the_backend`. IPC-51: `test_startup.py::test_ipc_51_backend_exits_when_its_parent_is_gone`. IPC-52: `test_engine_orphans.py` (incl. `test_ac_09_real_orphan_left_by_a_crash_is_killed`, Windows CI), `test_engine_manager.py::test_shutdown_stops_the_engine`. IPC-53: `test_engine_lifetime.py` (engine stdin closed), `handshake.read_handshake` closes the backend's stdin; writer pipe (F-01) | IPC-50 to IPC-52 proven; IPC-53 engine side proven, writer pending F-01. Manual AC-09 run on the clean Windows 11 VM (2026-11-05, installed CI build of 6898871): engine gone after ending backend.exe, after ending the app, and after 5 min idle (memory released, next question restarted it); a hand-made orphan was ended at the next app start |
 | Linux wording of IPC-32, IPC-50, IPC-52, IPC-53 (ADR 0019) | `packages/py/aios-common/tests/test_platforms.py` (`test_b5_linux_child_environment_is_exactly_the_list`, `test_b6_linux_children_start_through_setpriv`, `test_b6_every_child_starts_from_the_same_long_lived_thread`, `test_t11_a_child_dies_with_the_process_that_started_it`, `test_b6_linux_job_kills_its_children_on_close`, `test_b7_linux_orphans_are_adopted_by_init_or_the_users_systemd`); `services/backend/tests/test_engine_orphans.py::test_t11_real_orphan_left_by_a_crash_is_killed_on_linux`; `apps/desktop/tests/unit/platform.test.ts` (b8: backend environment and process group) | written; awaiting the security review and the T lines on the Linux test machines |
+| Flatpak wording of IPC-50 (ADR 0022) | `test_platforms.py::test_t11_a_child_dies_with_the_process_that_started_it[FlatpakPlatform]`; `tools/ci/flatpak_install_check.sh` (all four engines start through the launcher inside the sandbox) | written; awaiting the security review |
 | IPC-60 renderer sandbox | `apps/desktop/tests/security/csp.test.ts` ("ac-10 renderer hardening"); eslint renderer rules (`packages/ts/config`) | proven |
 | IPC-61, IPC-62 bridge and main | IPC handler tests (C-02); security suite (L-01, AC-11) | pending C-02, L-01 |
 

@@ -11,7 +11,6 @@ import keyring
 
 from aios_common import platforms
 
-SERVICE = "AIOS"
 # Looked up, never written: asking for it makes a locked keyring ask the person to unlock it.
 _PROBE = "availability-check"
 
@@ -29,7 +28,7 @@ def ensure_available() -> None:
     if platforms.current().keyring_backend is None:
         return  # development fallback
     try:
-        keyring.get_password(SERVICE, _PROBE)
+        keyring.get_password(platforms.current().key_service, _PROBE)
     except Exception as exc:  # KeyringLocked, a lost D-Bus connection, a backend error
         raise KeystoreUnavailable(type(exc).__name__) from None
 
@@ -47,14 +46,14 @@ def _checked() -> None:
 
 def get_secret(name: str) -> str | None:
     _checked()
-    return keyring.get_password(SERVICE, name)
+    return keyring.get_password(platforms.current().key_service, name)
 
 
 def set_secret(name: str, value: str) -> None:
     _checked()
-    keyring.set_password(SERVICE, name, value)
+    keyring.set_password(platforms.current().key_service, name, value)
 
 
 def delete_secret(name: str) -> None:
     _checked()
-    keyring.delete_password(SERVICE, name)
+    keyring.delete_password(platforms.current().key_service, name)

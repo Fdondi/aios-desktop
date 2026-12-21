@@ -133,6 +133,7 @@ export function snapshotView(s: LiveSnapshot): NetworkSnapshot {
     checked_at: at,
     connected,
     listening,
+    programs_unread: s.unchecked.some((u) => u.part === 'connected' && !u.item),
     firewall: kinds.map((network) => ({ network, on: s.firewall?.profiles.find((p) => p.kind === network)?.on ?? null })),
     shares: s.shares ? s.shares.map(share) : null,
     other_firewalls: s.firewall ? s.firewall.others : null,

@@ -71,6 +71,8 @@ class Platform(ABC):
     shipped: bool
     #: ``module.Class`` of the keyring backend the shipped app must use (no plaintext fallback).
     keyring_backend: str | None
+    #: The name AIOS's keys are stored under. One per data folder that can exist side by side.
+    key_service: str = "AIOS"
     #: Appended to program names, e.g. ``llama-server`` + ``.exe``.
     exe_suffix: str = ""
     #: PID an orphaned child is re-parented to (POSIX: init). None: its parent shows as gone.

@@ -14,6 +14,7 @@ import pytest
 
 from aios_common import keystore, paths, platforms
 from aios_common.platforms import (
+    FlatpakPlatform,
     GenericPlatform,
     LinuxPlatform,
     UnsupportedPlatform,
@@ -34,6 +35,7 @@ SOURCES = [
 ]
 OS_SPECIFIC = re.compile(
     r"\bwinreg\b|\bwindll\b|getwindowsversion|sys\.platform|os\.name\b|LOCALAPPDATA|XDG_"
+    r"|[Ff]latpak"
 )
 
 
@@ -42,8 +44,9 @@ def test_only_windows_ships() -> None:
     assert GenericPlatform.shipped is False
     # B14: Linux ships only after the security review of the Linux rules.
     assert LinuxPlatform.shipped is False
+    assert FlatpakPlatform.shipped is False  # its own review (ADR 0022)
     assert platforms.require_shipped(WindowsPlatform()).id == "windows"
-    for unshipped in (GenericPlatform(), LinuxPlatform()):
+    for unshipped in (GenericPlatform(), LinuxPlatform(), FlatpakPlatform()):
         with pytest.raises(UnsupportedPlatform):
             platforms.require_shipped(unshipped)
 
@@ -277,15 +280,7 @@ def test_b5_linux_child_environment_is_exactly_the_list(
 
 
 def test_b6_linux_children_start_through_setpriv() -> None:
-    assert linux.wrap(["/opt/AIOS/resources/llama/cpu/llama-server", "-m", "x.gguf"]) == [
-        "/usr/bin/setpriv",
-        "--pdeathsig",
-        "KILL",
-        "--",
-        "/opt/AIOS/resources/llama/cpu/llama-server",
-        "-m",
-        "x.gguf",
-    ]
+    assert LinuxPlatform.child_launcher == ("/usr/bin/setpriv", "--pdeathsig", "KILL", "--")
 
 
 @ON_LINUX
@@ -309,15 +304,19 @@ def test_b6_every_child_starts_from_the_same_long_lived_thread(
 
 
 @ON_LINUX
-@pytest.mark.skipif(not Path(linux.SETPRIV).exists(), reason="needs util-linux setpriv")
-def test_t11_a_child_dies_with_the_process_that_started_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize("platform", [LinuxPlatform, FlatpakPlatform])
+def test_t11_a_child_dies_with_the_process_that_started_it(
+    platform: type[LinuxPlatform], tmp_path: Path
+) -> None:
     """B6, proven as the requirements describe: a middle process starts a child through the
     platform, then is killed with SIGKILL; the kernel ends the child too."""
+    if not Path(platform.child_launcher[0]).exists():
+        pytest.skip(f"needs {platform.child_launcher[0]}")
     script = tmp_path / "middle.py"
     script.write_text(
         "import subprocess, sys, time\n"
-        "from aios_common.platforms import LinuxPlatform\n"
-        "p = LinuxPlatform().start_child(['/bin/sleep', '60'])\n"
+        f"from aios_common.platforms import {platform.__name__}\n"
+        f"p = {platform.__name__}().start_child(['/bin/sleep', '60'])\n"
         "print(p.pid, flush=True)\n"
         "time.sleep(60)\n"
     )
@@ -329,8 +328,8 @@ def test_t11_a_child_dies_with_the_process_that_started_it(tmp_path: Path) -> No
     try:
         deadline = time.monotonic() + 10
         while child.cmdline()[:1] != ["/bin/sleep"] and time.monotonic() < deadline:
-            time.sleep(0.02)  # fork, then setpriv, then exec
-        assert child.cmdline()[0] == "/bin/sleep"  # setpriv replaced itself, same PID
+            time.sleep(0.02)  # fork, then the launcher, then exec
+        assert child.cmdline() == ["/bin/sleep", "60"]  # it replaced itself, same PID
         middle.kill()
         middle.wait()
         child.wait(timeout=10)
@@ -407,3 +406,52 @@ def test_hardware_reading_is_quick_on_this_machine(tmp_path: Path) -> None:
     began = time.monotonic()
     platforms.current().hardware(tmp_path)
     assert time.monotonic() - began < 10
+
+
+# ---- the Flatpak (ADR 0022) -----------------------------------------------------------------
+
+
+def test_flatpak_is_chosen_only_inside_a_flatpak_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    info = tmp_path / ".flatpak-info"
+    monkeypatch.setattr(platforms, "SANDBOX_INFO", info)
+    monkeypatch.setattr(sys, "platform", "linux")
+    choose = platforms.current.__wrapped__  # without the per-process cache
+    assert choose().id == "linux"
+    info.write_text("[Application]\n")
+    assert choose().id == platforms.for_id("linux-flatpak").id == "linux-flatpak"
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert choose().id == "windows"
+
+
+def test_flatpak_keys_are_kept_apart_from_the_deb(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both can be installed for one person, each with its own database. A restore writes the
+    keys, so a shared name would lock the other installation out of its database."""
+    stored: dict[tuple[str, str], str] = {}
+    monkeypatch.setattr(keystore, "_checked", lambda: None)
+    monkeypatch.setattr(
+        keystore.keyring, "set_password", lambda s, n, v: stored.__setitem__((s, n), v)
+    )
+    monkeypatch.setattr(keystore.keyring, "get_password", lambda s, n: stored.get((s, n)))
+    monkeypatch.setattr(platforms, "current", LinuxPlatform)
+    keystore.set_secret("db-key", "deb")
+    monkeypatch.setattr(platforms, "current", FlatpakPlatform)
+    assert keystore.get_secret("db-key") is None
+    keystore.set_secret("db-key", "flatpak")
+    monkeypatch.setattr(platforms, "current", LinuxPlatform)
+    assert keystore.get_secret("db-key") == "deb"
+    # Installed copies already keep their keys under this name.
+    assert WindowsPlatform.key_service == LinuxPlatform.key_service == "AIOS"
+
+
+def test_flatpak_reads_the_computers_own_operator_file_and_name() -> None:
+    assert FlatpakPlatform().operator_dir() == Path("/run/host/etc/aios")
+    assert FlatpakPlatform.os_release == "/run/host/os-release"
+
+
+def test_flatpak_says_it_cannot_see_other_programs() -> None:
+    """R6: never "nothing there" for something that could not be read."""
+    reading = FlatpakPlatform().network_reader().read(lambda part: None, threading.Event())
+    assert reading.connected == reading.listening == ()
+    assert {u.part for u in reading.unchecked} == {"connected", "listening", "firewall", "sharing"}

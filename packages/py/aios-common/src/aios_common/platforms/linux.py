@@ -56,17 +56,11 @@ class _ChildStarter:
             if self._pool is None:
                 self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="aios-children")
             pool = self._pool
-        return pool.submit(_popen, wrap(argv), popen).result()
+        return pool.submit(_popen, argv, popen).result()
 
 
 def _popen(argv: list[str], popen: dict[str, Any]) -> "subprocess.Popen[bytes]":
     return subprocess.Popen(argv, **popen)  # noqa: S603 - fixed programs, no shell
-
-
-def wrap(argv: list[str]) -> list[str]:
-    """``argv`` run through setpriv, which asks for SIGKILL when its parent ends and then
-    replaces itself with the program (same PID). No secret is ever in ``argv`` (IPC-30)."""
-    return [SETPRIV, "--pdeathsig", "KILL", "--", *argv]
 
 
 _starter = _ChildStarter()
@@ -74,7 +68,7 @@ _starter = _ChildStarter()
 
 class _TrackingJob(ChildJob):
     """Kills the children it was given when closed (orderly shutdown). If the backend ends any
-    other way, the kernel sends each child SIGKILL (PR_SET_PDEATHSIG, ``wrap``)."""
+    other way, the kernel sends each child SIGKILL (PR_SET_PDEATHSIG, ``child_launcher``)."""
 
     def __init__(self) -> None:
         self._procs: list[subprocess.Popen[bytes]] = []
@@ -103,6 +97,10 @@ class LinuxPlatform(Platform):
     keyring_backend = "keyring.backends.SecretService.Keyring"
     exe_suffix = ""
     orphan_parent_pid = 1
+    os_release = "/etc/os-release"
+    #: Every child is run through this (B6): it asks for SIGKILL when its parent ends, then
+    #: replaces itself with the program (same PID). No secret is ever in ``argv`` (IPC-30).
+    child_launcher: tuple[str, ...] = (SETPRIV, "--pdeathsig", "KILL", "--")
 
     def data_dir(self) -> Path:
         base = os.environ.get("XDG_DATA_HOME", "")
@@ -137,7 +135,7 @@ class LinuxPlatform(Platform):
 
     def start_child(self, argv: list[str], **popen: Any) -> "subprocess.Popen[bytes]":
         popen.pop("creationflags", None)  # a Windows-only Popen option
-        return _starter.start(argv, popen)
+        return _starter.start([*self.child_launcher, *argv], popen)
 
     def is_orphan_parent(self, parent: psutil.Process | None) -> bool:
         if parent is None or parent.pid == 1:
@@ -171,7 +169,7 @@ class LinuxPlatform(Platform):
             vram_gb=gpu[1],
             gpu_driver_ok=gpu[2],
             free_disk_gb=shutil.disk_usage(disk).free // GIB,
-            os=os_name(_read("/etc/os-release")),
+            os=os_name(_read(self.os_release)),
             usable_ram_bytes=total,
             gpu_bandwidth_gbs=gpu[3],
         )

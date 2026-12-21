@@ -9,7 +9,7 @@ const PLATFORM_DIR = path.join(SRC, "main", "platform");
 // Reading the OS or naming Windows- or Linux-only programs, variables and folders belongs in
 // src/main/platform/ (R12). The preload passes on the id main gives it and never reads the OS.
 const OS_SPECIFIC =
-  /process\.platform|\.exe\b|SystemRoot|LOCALAPPDATA|taskkill|Scripts["/\\]|XDG_|DBUS_|\.local["/]|setpriv|SIGKILL|process\.kill\(-|["/]bin["/]python|\/opt\/|\/etc\//;
+  /process\.platform|\.exe\b|SystemRoot|LOCALAPPDATA|taskkill|Scripts["/\\]|XDG_|DBUS_|\.local["/]|setpriv|SIGKILL|process\.kill\(-|["/]bin["/]python|\/opt\/|\/etc\/|flatpak/i;
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -24,6 +24,15 @@ describe("platform layer", () => {
     expect(platformFor("win32")).toMatchObject({ id: "windows", shipped: true, updates: true });
     expect(platformFor("linux")).toMatchObject({ id: "linux", shipped: false, updates: false });
     expect(platformFor("darwin")).toMatchObject({ id: "generic", shipped: false });
+  });
+
+  it("knows the Flatpak apart from the .deb, and waits for its own review (ADR 0022)", async () => {
+    const { platformFor } = await import("../../src/main/platform/index.js");
+    const flatpak = platformFor("linux", true);
+    expect(flatpak).toMatchObject({ id: "linux-flatpak", shipped: false, updates: false });
+    const where = { packaged: true, resourcesPath: "R", repoRoot: "X" };
+    expect(flatpak.backendCommand(where)).toEqual(platformFor("linux").backendCommand(where));
+    expect(platformFor("win32", true).id).toBe("windows");
   });
 
   it("b8: starts the installed Linux backend in its own process group with the short environment", async () => {

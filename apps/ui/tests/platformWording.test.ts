@@ -7,7 +7,7 @@ const SRC = path.resolve(import.meta.dirname, "../src");
 const ALLOWED = [path.join(SRC, "lib", "platform.ts"), path.join(SRC, "bridge", "sim")];
 // Windows and Linux words (R12): they belong in lib/platform.ts.
 const OS_WORDING =
-  /Credential Manager|LOCALAPPDATA|BitLocker|Setup\.exe|["`]Windows|Windows (user|account|sign-in|settings|build)\b|login keyring|\.local\/share|LUKS|\.deb\b|["`]Ubuntu|Ubuntu (2\d\.04|user|account|login|Settings)\b|Task Manager|Digital Signatures|Open file location|System Monitor|App Center/;
+  /Credential Manager|LOCALAPPDATA|BitLocker|Setup\.exe|["`]Windows|Windows (user|account|sign-in|settings|build)\b|login keyring|\.local\/share|LUKS|\.deb\b|["`]Ubuntu|Ubuntu (2\d\.04|user|account|login|Settings)\b|Task Manager|Digital Signatures|Open file location|System Monitor|App Center|[Ff]latpak|\.var\/app/;
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

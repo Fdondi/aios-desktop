@@ -9,12 +9,14 @@ import sys
 from functools import cache
 
 from aios_common.platforms.base import ChildJob, Hardware, Platform, UnsupportedPlatform
+from aios_common.platforms.flatpak import SANDBOX_INFO, FlatpakPlatform
 from aios_common.platforms.generic import GenericPlatform
 from aios_common.platforms.linux import LinuxPlatform
 from aios_common.platforms.windows import WindowsPlatform
 
 __all__ = [
     "ChildJob",
+    "FlatpakPlatform",
     "GenericPlatform",
     "Hardware",
     "LinuxPlatform",
@@ -31,6 +33,7 @@ _BY_SYS_PLATFORM: dict[str, type[Platform]] = {"win32": WindowsPlatform, "linux"
 _BY_ID: dict[str, type[Platform]] = {
     "windows": WindowsPlatform,
     "linux": LinuxPlatform,
+    "linux-flatpak": FlatpakPlatform,
     "generic": GenericPlatform,
 }
 
@@ -38,6 +41,8 @@ _BY_ID: dict[str, type[Platform]] = {
 @cache
 def current() -> Platform:
     """The platform this process runs on; the development fallback on an OS with no port."""
+    if sys.platform == "linux" and SANDBOX_INFO.exists():
+        return FlatpakPlatform()
     return _BY_SYS_PLATFORM.get(sys.platform, GenericPlatform)()
 
 

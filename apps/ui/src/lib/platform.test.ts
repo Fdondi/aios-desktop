@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { PLATFORM_TEXT, platform, platformText } from "./platform";
 
 describe("platform wording", () => {
-  it("has wording for Windows and Linux, chosen by the platform id from the bridge (B9)", () => {
-    expect(Object.keys(PLATFORM_TEXT).sort()).toEqual(["linux", "windows"]);
+  it("has wording for Windows, Ubuntu and the Flatpak, chosen by the platform id from the bridge (B9)", () => {
+    expect(Object.keys(PLATFORM_TEXT).sort()).toEqual(["linux", "linux-flatpak", "windows"]);
     expect(platformText("linux").keyStore).toBe("your login keyring");
     expect(platformText("windows").keyStore).toBe("Windows Credential Manager");
     expect(platformText(undefined).id).toBe("windows"); // browser preview
@@ -24,8 +24,16 @@ describe("platform wording", () => {
     expect(linux).not.toMatch(/Task Manager|Digital Signatures|Open file location|File Explorer|Windows/);
   });
 
+  it("the Flatpak runs on any Linux, so its wording names no Ubuntu, .deb or apt", () => {
+    const flatpak = PLATFORM_TEXT["linux-flatpak"]!;
+    const words = JSON.stringify(flatpak) + flatpak.network.findProgram("evil").join(" ");
+    expect(words).not.toMatch(/Ubuntu|\.deb|\bapt\b|App Center|\.local\/share/);
+    expect(flatpak.network.reasons.access_denied).toMatch(/cannot see/);
+  });
+
   it("only Linux updates by hand (P6)", () => {
     expect(PLATFORM_TEXT.windows!.manualUpdate).toBeNull();
     expect(PLATFORM_TEXT.linux!.manualUpdate).toMatch(/\.deb/);
+    expect(PLATFORM_TEXT["linux-flatpak"]!.manualUpdate).toMatch(/flatpak install/);
   });
 });

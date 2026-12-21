@@ -246,8 +246,52 @@ const LINUX: PlatformText = {
     "AIOS for Ubuntu does not update itself. To update, download the newer .deb package from the AIOS download page, check it, and install it over this one with apt. Your projects, conversations and settings are kept.",
 };
 
+/** The Flatpak, on any Linux desktop (ADR 0022): no words that only fit Ubuntu. Final wording with design. */
+const FLATPAK: PlatformText = {
+  ...LINUX,
+  id: "linux-flatpak",
+  os: "Linux",
+  osVersions: "Linux, installed with Flatpak",
+  account: "Linux user account",
+  signIn: "Linux login password",
+  folders: {
+    root: "~/.var/app/com.tryaios.aios/data/aios/",
+    data: "~/.var/app/com.tryaios.aios/data/aios/data/",
+    logs: "~/.var/app/com.tryaios.aios/data/aios/logs/",
+    models: "~/.var/app/com.tryaios.aios/data/aios/models/",
+    recoveryPackage: "~/.var/app/com.tryaios.aios/data/aios/recovery.pkg",
+  },
+  diskEncryptionSettings: "your system's installer, when Linux is installed",
+  installer: "the Flatpak package",
+  soundSettings: "your system's sound settings",
+  network: {
+    ...LINUX.network,
+    firewall: "your firewall",
+    securityApp: "your firewall's settings",
+    findProgram: (file) => [
+      `Open your system monitor, find ${file} in the list of processes, and look at where it runs from.`,
+      "Programs from your system's own app store run from system folders such as /usr. One that runs from your home folder, Downloads or /tmp deserves a closer look.",
+      "Look in your app store for something installed recently. If you did not mean to install it, remove it there.",
+    ],
+    reasons: {
+      needs_administrator:
+        "Linux shows this only to an administrator. AIOS never asks for administrator rights, so it could not read it.",
+      // The connections and listening ports (aios_common.platforms.flatpak).
+      access_denied:
+        "Flatpak keeps AIOS apart from your other programs, so AIOS cannot see what they connect to. This does not mean there is nothing to find.",
+      not_this_os: "The Flatpak version of AIOS does not read this.",
+      timeout: "Linux did not answer in time. The next check tries again.",
+      failed: "Linux answered with an error. The next check tries again.",
+      not_on: "The Flatpak version of AIOS does not read this.",
+      overwritten: "Linux overwrote the oldest entries before AIOS read them.",
+    },
+  },
+  manualUpdate:
+    "The Flatpak version of AIOS does not update itself. To update, download the newer Flatpak package from the AIOS download page, check it, and install it over this one with flatpak install. Your projects, conversations and settings are kept.",
+};
+
 /** Platforms AIOS has wording for, by id. Add an entry when another OS is ported. */
-export const PLATFORM_TEXT: Record<string, PlatformText> = { windows: WINDOWS, linux: LINUX };
+export const PLATFORM_TEXT: Record<string, PlatformText> = { windows: WINDOWS, linux: LINUX, "linux-flatpak": FLATPAK };
 
 /** The wording for `id`; Windows when the id is unknown or absent (the browser preview). */
 export function platformText(id: string | undefined): PlatformText {
