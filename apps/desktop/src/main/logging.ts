@@ -55,7 +55,8 @@ export function pruneLogs(dir: string, now = Date.now()): void {
 /** Log to `<dir>/main.log` from now on (installed app). Without it, lines go to stdout only. */
 export function configureLogFile(dir: string, limit = MAIN_LOG_MAX_BYTES): void {
   maxBytes = limit;
-  mkdirSync(dir, { recursive: true });
+  // Private from the start (R4): this can run before the backend makes the data folder. Windows ignores the mode.
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   pruneLogs(dir);
   logFile = path.join(dir, "main.log");
   try {

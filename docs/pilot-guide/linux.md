@@ -72,13 +72,14 @@ keyring**, never in a file. Ubuntu unlocks the keyring when you sign in with you
 
 - **Automatic login:** the keyring stays locked. When AIOS starts, Ubuntu asks for your password
   to unlock it. If you cancel, AIOS shows "AIOS could not start: the keyring is locked or not
-  available" and stops without writing anything. Unlock it and choose **Retry**.
+  available" and stops. It creates no key and no database; it notes the failed start, without any
+  content, in its log folder. Unlock the keyring and choose **Retry**.
 - **No keyring at all** (some minimal installs): AIOS shows the same message. Install the Ubuntu
   keyring with `sudo apt install gnome-keyring`, sign out and in again.
 
 ## 6. Updates
 
-AIOS for Ubuntu does not update itself and does not contact the update service. To update,
+AIOS for Ubuntu does not update itself and does not check for newer versions. To update,
 download the newer package with its checksum and signature, then run the same three lines as in
 section 2 with the newer file. Your projects, conversations, settings and the activity record are
 kept. As on Windows, AIOS backs up the database before it changes its format.

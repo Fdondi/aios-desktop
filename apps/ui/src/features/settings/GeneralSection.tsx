@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/fields'
 import { Callout } from '@/components/ui/feedback'
 import { Ledger, SettingGroup, SettingPanel, SettingRow } from './SettingRow'
-import { Advanced, DrawnCheck, Reveal } from './shared'
+import { Advanced, DrawnCheck, GOES_ONLINE, Reveal } from './shared'
 
 /** General: what happened to the last update, an update that is ready, this version with "Check now", and the two daily checks. */
 export function GeneralSection() {
@@ -26,7 +26,7 @@ export function GeneralSection() {
         </div>
       )}
       <VersionPlate settings={settings} />
-      <SettingGroup title="Automatic checks" description="AIOS goes online only to check for updates and to download an AI model you install.">
+      <SettingGroup title="Automatic checks" description={GOES_ONLINE}>
         <SettingPanel>
           {/* Where AIOS does not update itself (P6), there is no update check to switch. */}
           {!platform.manualUpdate && (

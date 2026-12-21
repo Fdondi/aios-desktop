@@ -21,8 +21,8 @@ Settings that cannot live in the repository. Do once, as an organisation owner o
    This creates the ruleset `protect-main`: no direct pushes or force-pushes, pull request with one
    approval, **code-owner review required**, conversations resolved, and all CI jobs green
    (`py-lint`, `py-unit` ×3, `ts-lint`, `ts-unit` ×3, `e2e` ×3, `llama-linux` ×2, `llama-windows` ×2,
-   `package-linux`, `deb-install` ×2, `package-windows`, `audit`, `workflow-lint`), with the branch up to date
-   with `main` before it merges.
+   `whisper-linux` ×2, `whisper-windows` ×2, `package-linux`, `deb-install` ×2, `package-windows`,
+   `audit`, `workflow-lint`), with the branch up to date with `main` before it merges.
    The same can be done by hand under Settings → Rules → Rulesets.
    **Re-apply the script whenever `tools/github/main-ruleset.json` changes** (a CI job is added or
    renamed): GitHub only reads the file when the script runs. A required check that no job reports
