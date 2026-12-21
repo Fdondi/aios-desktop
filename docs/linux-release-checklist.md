@@ -100,9 +100,9 @@ security reviewer*) and the Linux rules added to IPC-32, IPC-50, IPC-52 and IPC-
 - **Keys in Secret Service.** Once the login keyring is unlocked, any program running as the same
   user can read any stored secret; Secret Service does not separate apps. This is comparable to
   Windows Credential Manager (per user, not per app).
-- **No keyring, no AIOS.** Without a keyring AIOS stops before it creates a key or a database
-  (R3, exit code 5). A fallback that asks for an AIOS password was discussed and **not** built; it
-  would change invariant 3 and R3.
+- **No keyring, no AIOS.** Without a keyring AIOS stops before writing anything (R3, exit code 5).
+  A fallback that asks for an AIOS password was discussed and **not** built; it would change
+  invariant 3 and R3.
 - **OpenSSL from the system.** HTTPS and hashing use Ubuntu's `libssl3`, patched through apt; the
   package carries no OpenSSL of its own. SQLCipher and `cryptography` still bundle theirs: a fix
   in OpenSSL that concerns them means a new AIOS release with the bumped wheels, on both OSes.
@@ -137,7 +137,7 @@ job, signed and checked like a real release. Test builds are never shared outsid
 | T3 First run and tier | Setup completes; each computer gets its tier (MVP 10.2); the 8 GB one is not told it is below the minimum | — |
 | T4 Chat and voice | A local answer streams and can be stopped; first words in about 10 s on 8 GB; dictation works | Engines with a small test model |
 | T5 Graphics | Vulkan runs on NVIDIA, AMD and Intel; a forced failure falls back to CPU and says so | Vulkan build compiles and runs on its CPU fallback |
-| T6 Keys | Keys in the login keyring and in no file; without a keyring AIOS shows the message and creates no key and no database | Unit tests with a stand-in keyring |
+| T6 Keys | Keys in the login keyring and in no file; without a keyring AIOS shows the message and writes nothing | Unit tests with a stand-in keyring |
 | T7 Encrypted store | `chats.db` unreadable with plain SQLite; cipher version matches the pin; restore drill passes on a clean account | Cipher version test |
 | T8 Between systems | A Project Package and a backup with its recovery key move Windows → Linux and back | — |
 | T9 Loopback and token | All four programs listen on 127.0.0.1 only and need the token; no secret in `/proc/<pid>/cmdline` or `environ` | Partly (handshake tests) |
