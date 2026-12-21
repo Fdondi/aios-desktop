@@ -5982,7 +5982,8 @@
                   "disk",
                   "memory",
                   "slow",
-                  "first_word"
+                  "first_word",
+                  "minimum"
                 ],
                 "type": "string"
               },
