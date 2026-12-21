@@ -34,6 +34,7 @@ change that names the supported Ubuntu releases renames three. Both are in the L
 | --- | --- | --- |
 | `backend-linux-build` | — | `package-linux` builds and smoke-tests the backend, so the job is gone |
 | `llama-linux` | `llama-linux (cpu)`, `llama-linux (vulkan)` | The job is now a CPU/Vulkan matrix (both ship in the `.deb`). **Without this the Linux PR cannot merge.** |
+| — | `whisper-linux (cpu)`, `whisper-linux (vulkan)`, `whisper-windows (cpu)`, `whisper-windows (vulkan)` | The package jobs need them. If one fails, those jobs are skipped, and GitHub counts a skipped check as passed |
 | `py-unit (ubuntu-latest)` | `py-unit (ubuntu-24.04)`, `py-unit (ubuntu-26.04)` | The supported releases are named, so the tests do not move to 28.04 when `ubuntu-latest` does |
 | `ts-unit (ubuntu-latest)` | `ts-unit (ubuntu-24.04)`, `ts-unit (ubuntu-26.04)` | Same |
 | `e2e (ubuntu-latest)` | `e2e (ubuntu-24.04)`, `e2e (ubuntu-26.04)` | Same |
