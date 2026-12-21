@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,8 @@ const app = {
 };
 const dialog = { showErrorBox: vi.fn(), showMessageBox: vi.fn(async () => ({ response: 1 })) }; // Quit
 const platform = { shipped: false, updates: false, keyStoreUnavailable: "locked", logsDir: () => logs };
-const startBackend = vi.fn(() => Promise.reject(new Error("backend_exit_5")));
+const startBackend = vi.fn(() => Promise.reject(new Error(failure)));
+let failure = "";
 let home = "";
 let logs = "";
 
@@ -29,6 +30,8 @@ describe("r3 b14 a start that is refused", () => {
   beforeEach(() => {
     vi.resetModules();
     app.quit.mockClear();
+    dialog.showMessageBox.mockClear();
+    platform.shipped = true;
     home = mkdtempSync(path.join(tmpdir(), "aios-home-"));
     logs = path.join(home, "aios", "logs");
   });
@@ -42,14 +45,29 @@ describe("r3 b14 a start that is refused", () => {
     expect(readdirSync(home)).toEqual([]);
   });
 
-  it("with the key store locked, leaves only its own log, in a private folder", async () => {
-    platform.shipped = true;
+  /** Start with a backend that fails with `code`, and quit when AIOS says it could not start. */
+  const refusedWith = async (code: string) => {
+    failure = code;
     await import("../../src/main/index.js");
     await vi.waitFor(() => expect(app.quit).toHaveBeenCalled());
-    expect(existsSync(logs)).toBe(true);
+    expect(dialog.showMessageBox).toHaveBeenCalledOnce();
+  };
+
+  it("writes nothing while the key store is locked or missing (T6)", async () => {
+    await refusedWith("backend_exit_5");
+    expect(readdirSync(home)).toEqual([]);
+  });
+
+  it("notes any other failed start in its log, in a private folder", async () => {
+    await refusedWith("backend_start_timeout");
     expect(readdirSync(home, { recursive: true }).sort()).toEqual(["aios", path.join("aios", "logs"), path.join("aios", "logs", "main.log")]);
-    expect(readFileSync(path.join(logs, "main.log"), "utf8")).toContain('"errorCode":"backend_exit_5"');
+    expect(readFileSync(path.join(logs, "main.log"), "utf8")).toContain('"errorCode":"backend_start_timeout"');
     if (process.platform !== "win32")
       for (const dir of [logs, path.dirname(logs)]) expect(statSync(dir).mode & 0o777, dir).toBe(0o700);
+  });
+
+  it("still says what went wrong when the log folder cannot be made", async () => {
+    writeFileSync(path.join(home, "aios"), "a file where the folder should be");
+    await refusedWith("backend_start_timeout");
   });
 });

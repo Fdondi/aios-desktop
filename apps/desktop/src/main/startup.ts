@@ -23,7 +23,7 @@ export function errorCode(err: unknown): string {
 
 /** The backend's exit code when chats.db was written by a newer AIOS (C-04 rollback). */
 export const NEWER_DATA_CODE = "backend_exit_4";
-/** The backend's exit code when the OS key store is locked or missing (R3); the backend wrote nothing. */
+/** The backend's exit code when the OS key store is locked or missing (R3); nothing was written. */
 export const KEY_STORE_CODE = "backend_exit_5";
 
 /** The "could not start" dialog text for an error code. Retrying never helps with newer data.
@@ -63,7 +63,8 @@ export async function runStartup(d: StartupDeps): Promise<BackendHandle | null> 
       await d.stopBackend();
       if (d.quitting()) return null;
       const code = errorCode(err);
-      log("app.start_failed", { errorCode: code });
+      // R3: without the key store AIOS writes nothing, not even this line. The dialog shows the code.
+      if (code !== KEY_STORE_CODE) log("app.start_failed", { errorCode: code });
       if ((await d.askRetryOrQuit(code)) === "quit") {
         d.quit();
         return null;

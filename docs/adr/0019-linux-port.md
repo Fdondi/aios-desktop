@@ -25,10 +25,10 @@ the process contract. Nothing in the rules is new: they are the Windows rules st
   writer, never to an engine. At start the backend checks the key store once by looking up an entry
   that does not exist: a locked login keyring shows Ubuntu's unlock prompt there. Any other backend,
   a keyring that stays locked or no Secret Service at all ends the backend with exit code 5 before
-  settings load, so the backend writes nothing: no key, no database. Electron main notes the failed
-  start in its log; it makes that folder private (0700), and only after the `shipped` check. Electron
-  shows "AIOS keeps its keys in your login keyring…" with Retry. There is no fallback store. The same
-  check runs on Windows; it reads nothing new there.
+  settings load, so nothing is written. Electron shows "AIOS keeps its keys in your login keyring…"
+  with Retry. There is no fallback store. The same check runs on Windows; it reads nothing new there.
+  Electron main does not log this failure, and makes the log folder (0700) only with its first line,
+  so AIOS's data folder does not appear either. Chromium's own profile folder is separate and does.
 - **Environments (B5, B8, R7).** Electron main gives the backend `HOME`, `XDG_DATA_HOME` (when
   set), `DBUS_SESSION_BUS_ADDRESS`, and `HTTPS_PROXY` / `NO_PROXY` (when set, from either spelling).
   Each engine gets `PATH` and `LD_LIBRARY_PATH` (its own folder) and `HOME`, `XDG_CONFIG_HOME`,
