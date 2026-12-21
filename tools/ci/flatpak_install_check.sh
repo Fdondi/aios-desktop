@@ -39,7 +39,8 @@ for program in backend evidence-writer; do
     grep -qE 'libcrypto\.so\.3 => /(usr/)?lib/' <<<"$(ldd "$f")" || fail "$program $module does not load the runtime's OpenSSL"
   done
   code=0
-  echo '{}' | "$app/resources/$program/$program" >/dev/null 2>&1 || code=$?
+  # The backend's environment as platform/flatpak.ts makes it (OPENSSL_CONF: it crashes without).
+  echo '{}' | env -i HOME="$HOME" OPENSSL_CONF=/dev/null "$app/resources/$program/$program" >/dev/null 2>&1 || code=$?
   test "$code" = 2 || fail "$program exited with $code, expected 2 (bad handshake)"
 done
 echo "PASS backend and evidence writer use the runtime's OpenSSL, start, and refuse a bad handshake"

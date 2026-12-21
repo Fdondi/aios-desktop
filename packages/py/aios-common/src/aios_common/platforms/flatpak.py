@@ -27,9 +27,11 @@ if TYPE_CHECKING:
 SANDBOX_INFO = Path("/.flatpak-info")
 #: What ``setpriv --pdeathsig KILL`` does: PR_SET_PDEATHSIG (1) with SIGKILL (9), then the program
 #: takes this process's place (same PID). If the kernel refuses, the program does not start.
+#: Python itself adds LC_CTYPE when no locale is set; the program gets exactly its list (IPC-32).
 _DIE_WITH_PARENT = (
     "import ctypes, os, sys\n"
     "if ctypes.CDLL(None).prctl(1, 9): sys.exit('prctl failed')\n"
+    "os.environ.pop('LC_CTYPE', None)\n"
     "os.execv(sys.argv[1], sys.argv[1:])"
 )
 

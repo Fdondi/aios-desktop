@@ -445,6 +445,16 @@ def test_flatpak_keys_are_kept_apart_from_the_deb(monkeypatch: pytest.MonkeyPatc
     assert WindowsPlatform.key_service == LinuxPlatform.key_service == "AIOS"
 
 
+@ON_LINUX
+def test_flatpak_launcher_adds_nothing_to_the_childs_environment(tmp_path: Path) -> None:
+    """IPC-32: exactly the list, also after a Python start that likes to add a locale."""
+    env = FlatpakPlatform().child_env(tmp_path, tmp_path)
+    out = subprocess.run(  # noqa: S603 - test helper, fixed programs
+        [*FlatpakPlatform.child_launcher, "/usr/bin/env"], env=env, capture_output=True, text=True
+    )
+    assert dict(line.split("=", 1) for line in out.stdout.splitlines()) == env
+
+
 def test_flatpak_reads_the_computers_own_operator_file_and_name() -> None:
     assert FlatpakPlatform().operator_dir() == Path("/run/host/etc/aios")
     assert FlatpakPlatform.os_release == "/run/host/os-release"

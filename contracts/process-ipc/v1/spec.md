@@ -155,7 +155,7 @@ Implemented once in `aios_common.asgi_auth.LoopbackTokenMiddleware`, before rout
   person's home. The evidence writer gets the same list plus `DBUS_SESSION_BUS_ADDRESS`, because it
   reads its signing seed from the login keyring itself. The backend itself gets only `HOME`,
   `XDG_DATA_HOME` (when set), `DBUS_SESSION_BUS_ADDRESS`, and `HTTPS_PROXY` / `NO_PROXY` (when
-  set) from Electron main.
+  set) from Electron main. In the **Flatpak** (ADR 0022) also `OPENSSL_CONF=/dev/null`, a fixed value.
 - **IPC-33** llama-server prints no READY line. The backend polls the engine's `GET /health`
   until it answers 200 (503 = still loading) and reports the engine state in its own `/health`
   (`engine`: `not_started` → `starting` → `ok`, or `failed`). The renderer never sees the
