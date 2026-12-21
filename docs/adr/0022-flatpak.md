@@ -36,10 +36,11 @@ does not change.
   `prctl(PR_SET_PDEATHSIG, SIGKILL)` call and then becomes the program (same PID); if the call fails,
   the program does not start. The one long-lived starter thread is the same. The sandbox has its own
   process numbers, so when AIOS ends, the kernel also ends everything left in it.
-- **OpenSSL configuration.** The backend starts with `OPENSSL_CONF=/dev/null`. SQLCipher's wheel has its
-  own OpenSSL inside, which otherwise reads the runtime's configuration, loads the runtime's PKCS#11
-  engine (built for a different OpenSSL) and crashes the backend. HTTPS keeps Python's own minimum
-  (TLS 1.2) and the runtime's certificates; both were checked in the sandbox.
+- **OpenSSL configuration.** The backend starts with `OPENSSL_CONF=/dev/null`. The runtime's
+  configuration loads a PKCS#11 engine that AIOS does not use, into the process that holds the keys.
+  A backend built with uv's own Python (a local build) crashes on it at start; the one CI builds with
+  Ubuntu's Python does not. HTTPS is the same with and without the setting: TLS 1.2 and 1.3 only,
+  with the runtime's certificates. All of this was checked in the sandbox.
 - **Keys (R2).** Stored under the name `AIOS (Flatpak)`, not `AIOS`. The Flatpak has its own data
   folder, so one person can have both packages, each with its own database. With a shared name,
   restoring a backup in one would replace the keys of the other and lock its database for good.

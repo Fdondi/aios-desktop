@@ -32,7 +32,7 @@ describe("platform layer", () => {
     expect(flatpak).toMatchObject({ id: "linux-flatpak", shipped: false, updates: false });
     const where = { packaged: true, resourcesPath: "R", repoRoot: "X" };
     const deb = platformFor("linux").backendCommand(where);
-    // Without OPENSSL_CONF the backend crashes on start: SQLCipher's own OpenSSL would load the runtime's engine.
+    // Without OPENSSL_CONF the runtime's PKCS#11 engine is loaded; a locally built backend crashes on it.
     expect(flatpak.backendCommand(where)).toEqual({ ...deb, env: { ...deb.env, OPENSSL_CONF: "/dev/null" } });
     expect(platformFor("win32", true).id).toBe("windows");
   });

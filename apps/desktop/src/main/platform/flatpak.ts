@@ -18,8 +18,8 @@ export const flatpak: DesktopPlatform = {
   backendCommand(where) {
     const command = linux.backendCommand(where);
     if (!where.packaged) return command;
-    // SQLCipher's wheel has its own OpenSSL inside. With the runtime's configuration it loads the
-    // runtime's PKCS#11 engine, made for another OpenSSL, and the backend crashes on start.
+    // The runtime's OpenSSL configuration loads a PKCS#11 engine that AIOS does not use. A backend
+    // built with uv's own Python (a local build) crashes on it; CI's build does not.
     return { ...command, env: { ...command.env, OPENSSL_CONF: "/dev/null" } };
   },
 };

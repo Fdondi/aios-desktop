@@ -23,7 +23,8 @@ missing=""
 while IFS= read -r -d '' f; do
   if [ "$(head -c4 "$f" | tr -d '\0')" = $'\x7fELF' ]; then
     # The engines' own libraries sit next to them; the backend gives them LD_LIBRARY_PATH too.
-    out=$(LD_LIBRARY_PATH="$(dirname "$f")" ldd "$f" 2>&1 || true)
+    # PyInstaller's starter does the same with _internal (libbz2.so.1.0 is there, not in the runtime).
+    out=$(LD_LIBRARY_PATH="$(dirname "$f"):${f%%/_internal/*}/_internal" ldd "$f" 2>&1 || true)
     if grep -q "not found" <<<"$out"; then missing+="$f: $(grep 'not found' <<<"$out" | tr -s ' \t' ' ')"$'\n'; fi
   fi
 done < <(find "$app" -type f \( -perm -u+x -o -name '*.so' -o -name '*.so.*' \) -print0)
@@ -39,7 +40,7 @@ for program in backend evidence-writer; do
     grep -qE 'libcrypto\.so\.3 => /(usr/)?lib/' <<<"$(ldd "$f")" || fail "$program $module does not load the runtime's OpenSSL"
   done
   code=0
-  # The backend's environment as platform/flatpak.ts makes it (OPENSSL_CONF: it crashes without).
+  # The backend's environment as platform/flatpak.ts makes it.
   echo '{}' | env -i HOME="$HOME" OPENSSL_CONF=/dev/null "$app/resources/$program/$program" >/dev/null 2>&1 || code=$?
   test "$code" = 2 || fail "$program exited with $code, expected 2 (bad handshake)"
 done
