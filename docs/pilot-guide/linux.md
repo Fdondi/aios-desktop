@@ -1,6 +1,7 @@
-# AIOS on Ubuntu (pilot guide, Linux page, P12, draft)
+# AIOS on Linux (pilot guide, Linux page, P12, draft)
 
-For testers and first users of the Linux build. AIOS on Ubuntu is the same app as on Windows, with
+For testers and first users of the Linux build. Sections 1 to 8 are the `.deb` for Ubuntu; on any other
+distribution use the Flatpak, section 9. AIOS on Linux is the same app as on Windows, with
 the same privacy rules: your projects, conversations and documents are stored encrypted on this
 computer, and answers come from an AI model that runs here too.
 
@@ -100,3 +101,41 @@ may want it):
 
 Use **Settings > Health > Save a support bundle** as on Windows, and send it to the AIOS team. It
 holds logs without content.
+
+## 9. The Flatpak (Fedora, Debian, Arch, openSUSE and other desktops)
+
+On Ubuntu 24.04 and 26.04 use the `.deb`. Everywhere else, the Flatpak is the same app in a sandbox. It
+needs a 64-bit (x86_64) desktop with Flatpak and a login keyring: GNOME and KDE Plasma have one.
+Memory, disk space and graphics are as in section 1.
+
+**Install.** You receive `aios_<version>_x86_64.flatpak` with its `.sha256` and `.asc`. Check both as in
+section 2, then:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user ./aios_<version>_x86_64.flatpak
+```
+
+The first line lets Flatpak download the runtime AIOS needs. No administrator password is needed.
+Start AIOS from the app launcher, or with `flatpak run com.tryaios.aios`.
+
+**What is different from the `.deb`:**
+
+- **Your data** is in `~/.var/app/com.tryaios.aios/data/aios/`, with the same folders inside. An offline
+  model goes in `models/offline/` there.
+- **It does not see the data of a `.deb` on the same computer**, and the other way round. To move, make a
+  backup in one and restore it in the other with your recovery key.
+- **Your files stay out of reach** until you pick them in a dialog. A picked file or folder shows as
+  `/run/user/…/doc/…`: that is the system's name for the one thing you shared.
+- **Network security** cannot see your other programs and says "Could not check".
+- **Checking an activity record export** with the independent verifier:
+
+  ```sh
+  flatpak run --command=/app/lib/com.tryaios.aios/resources/verifier/aios-verify --file-forwarding com.tryaios.aios @@ export.zip @@
+  ```
+
+**Update.** Install the newer file the same way, over the old one. Your data is kept.
+
+**Remove.** `flatpak uninstall --user com.tryaios.aios` removes the program and keeps your data and keys.
+With `--delete-data` it also deletes your data, which cannot be undone. The keys are the entries
+named **AIOS (Flatpak)** in your keyring.

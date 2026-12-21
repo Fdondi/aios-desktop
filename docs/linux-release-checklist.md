@@ -1,4 +1,4 @@
-# Linux release checklist (Ubuntu .deb)
+# Linux release checklist (Ubuntu .deb and Flatpak)
 
 What the maintainers do, in order, to release AIOS for Ubuntu 24.04 and 26.04 (AIOS for Linux
 Requirements v1.0, the "requirements" below). The code is written: the Linux platform layers, the
@@ -111,6 +111,9 @@ security reviewer*) and the Linux rules added to IPC-32, IPC-50, IPC-52 and IPC-
 When approved: set ADR 0019's status to *accepted*, and the traceability row in the process
 contract to the approval date.
 
+**The Flatpak has its own review:** ADR 0022, section *For the security reviewer* (its permissions, the
+read-only `/etc`, X11) and the Flatpak line of IPC-50. It can wait: the `.deb` can ship without it.
+
 ## 5. Test machines (T1 to T14)
 
 Kept apart from the CI runners: clean Ubuntu Desktop **24.04 and 26.04**, a standard user, a
@@ -145,6 +148,18 @@ job, signed and checked like a real release. Test builds are never shared outsid
 
 The Linux build is accepted when **every** T line passes on the test machines.
 
+**The Flatpak** repeats T1 to T13 on Fedora Workstation (GNOME) and one KDE Plasma desktop, with these
+differences:
+- **T1:** the two commands in the tester guide, section 9.
+- **T2:** no process carries `--no-sandbox`; the Chromium processes run in their own sandbox (zypak).
+- **T6:** the keys are under **AIOS (Flatpak)**. With the `.deb` installed too, a restore in one leaves the
+  other opening its own data.
+- **T8:** also `.deb` → Flatpak on the same computer.
+- **T11:** also: closing AIOS leaves no process in `flatpak ps`.
+- **T12:** AIOS cannot read a file in the home folder that was not picked in a dialog.
+- **Also:** opening, saving, adding a folder to My secure knowledge and backing up to a USB drive all work
+  through the system's dialogs; `/etc/aios/operator.json` is followed.
+
 ## 6. Switching Linux on (B14, after section 4)
 
 One PR, after the review approves. It touches:
@@ -159,22 +174,27 @@ One PR, after the review approves. It touches:
 | `tools/smoke_linux_build.py` | The backend no longer refuses the platform: on a runner without a keyring it now stops with the keyring message (exit code 5) |
 | `README.md`, `CLAUDE.md`, `docs/platforms.md`, ADR 0019 | Drop "not shipped until its security review" |
 
+The Flatpak has the same two switches in `platforms/flatpak.py` and `platform/flatpak.ts`, turned on after its own
+review. Until then `release-linux` still builds the bundle, and the installed app refuses to start:
+leave it out of the published release.
+
 ## 7. The release
 
 1. Check that `AIOS_LINUX_RELEASE` is `true` (2.3), then tag the version:
    `git tag vX.Y.Z && git push origin vX.Y.Z`. `release.yml` creates one draft release, then runs
    the Windows and Linux jobs, which add their files to it.
-2. `release-linux` builds the engines, backend and package on `ubuntu-24.04`. It attaches four
+2. `release-linux` builds the engines, backend and packages on `ubuntu-24.04`. It attaches these
    files to the draft GitHub release:
    - `aios_X.Y.Z_amd64.deb`
    - `.deb.sha256`
    - `.deb.asc`
+   - `aios_X.Y.Z_x86_64.flatpak`, with its `.sha256` and `.asc`
    - `aios-linux-sbom.cdx.json`
 3. Check the draft on a clean machine:
    - `sha256sum -c aios_X.Y.Z_amd64.deb.sha256`
    - `gpg --verify aios_X.Y.Z_amd64.deb.asc aios_X.Y.Z_amd64.deb`, against the published key
    - Install it with `sudo apt install ./aios_X.Y.Z_amd64.deb`
-4. Publish the release and put the four files on the download page (1.3).
+4. Publish the release and put the files on the download page (1.3).
 
 There is no update feed on Linux (P6). People install newer versions by hand, as Settings and the
 tester guide explain.
@@ -196,5 +216,5 @@ review**. Record them with the date, here or where the A-01 validation is filed.
   newer runner, as `deb-install` already does. That keeps the package starting on 24.04 (P4).
 - **A new Ubuntu LTS:** add it only when the requirements do. It goes in the three test jobs, in
   `deb-install`'s images and in the ruleset.
-- **Other distributions:** a Flatpak recipe exists as a draft (not committed); Arch and others
-  would need their own requirements and review.
+- **Publishing on Flathub** (software centres, automatic updates): Flathub builds from source and
+  reviews the app itself, so it needs its own recipe.

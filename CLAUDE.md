@@ -69,7 +69,7 @@ TypeScript (eslint, `packages/ts/config`):
   name in `services/backend/aios_backend/apps/`.
 - New dependency = lock file updated in the same PR (`uv lock`, `pnpm install`); CI installs
   with `--frozen` and fails otherwise.
-- Windows and Linux (Ubuntu, not shipped until its security review), behind a platform layer
+- Windows and Linux (Ubuntu and Flatpak, not shipped until their security review), behind a platform layer
   (docs/platforms.md): never check the OS or name Windows or Linux paths, programs or wording
   outside `aios_common/platforms/`, `apps/desktop/src/main/platform/` and
   `apps/ui/src/lib/platform.ts`. Guard tests enforce it.

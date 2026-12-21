@@ -100,5 +100,6 @@ the process contract. Nothing in the rules is new: they are the Windows rules st
 - Windows behaves as before: its folder rules, environment, Job Object and models folder are
   unchanged; the new platform hooks default to the old behaviour.
 - A third OS follows the same checklist (`docs/platforms.md`).
-- Not in this release: other distributions and package formats, ARM, verified in-app updates on
+- Other distributions get a Flatpak beside the `.deb` ([ADR 0022](0022-flatpak.md)).
+- Not in this release: ARM, verified in-app updates on
   Linux, the Linux reader for the Network security skill, and OS isolation of workers (Phase 1b).
