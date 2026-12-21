@@ -58,6 +58,8 @@ LEAK_CHARS = 5
 # What may stand between the letters of a value written another way: spaces, line breaks and
 # joining marks. Not the end of a sentence ("Ask Sara. Bianchi is a colour").
 _JOIN = re.compile(r"(?!.*\.\s)[\s\-_./'’·\u00ad\u200b]{1,8}", re.S)
+# After an initial its dot comes first, and ends no sentence ("A.\nRose").
+_AFTER_INITIAL = re.compile(r"\.[\s\-_./'’·\u00ad\u200b]{0,7}")
 
 
 class Leak(RuntimeError):
@@ -215,14 +217,23 @@ def _letters(text: str) -> tuple[str, list[int]]:
 
 
 def _plain_values(values: dict[str, str]) -> dict[str, tuple[str, str]]:
-    """The values the last check looks for, by their letters and digits: (value, category). A
-    form with a single letter in it ("A. Rose") is left out: "a rose" is not that name."""
+    """The values the last check looks for, by their letters and digits: (value, category)."""
     out: dict[str, tuple[str, str]] = {}
     for value, category in values.items():
         plain, _ = _letters(value)
-        short = category in ENTITY_CATEGORIES and any(len(w) == 1 for w in _MARKS.split(value))
-        if len(plain) >= LEAK_CHARS and not short:
+        if len(plain) >= LEAK_CHARS:
             out.setdefault(plain, (value, category))
+    return out
+
+
+def _initials(value: str) -> set[int]:
+    """Where the single letters of a name stand among its letters: {0} for "A. Rose"."""
+    out: set[int] = set()
+    at = 0
+    for word in _LETTERS.findall(value):
+        if len(word) == 1:
+            out.add(at)
+        at += len(word)
     return out
 
 
@@ -230,7 +241,8 @@ def _written_otherwise(
     text: str, values: dict[str, tuple[str, str]]
 ) -> list[tuple[int, int, str, str]]:
     """Every place a value stands in the text, ignoring capitals, spaces, line breaks and joining
-    marks: (start, end, value, category)."""
+    marks: (start, end, value, category). An initial counts only with a dot after it: "A.Rose" is
+    that name, "a rose" is not."""
     plain, at = _letters(text)
     hits: list[tuple[int, int, str, str]] = []
     for wanted, (value, category) in values.items():
@@ -239,16 +251,22 @@ def _written_otherwise(
             continue
         number = len(wanted) >= 8 and any(c.isdigit() for c in wanted)
         one_word = category in ENTITY_CATEGORIES and len(value.split()) == 1
+        initials = _initials(value) if category in ENTITY_CATEGORIES else set()
         while i >= 0:
             stand = at[i : i + len(wanted)]
             start, end = stand[0], stand[-1] + 1
             i = plain.find(wanted, i + 1)
             if not number and (text[start - 1 : start].isalnum() or text[end : end + 1].isalnum()):
                 continue  # inside another word
-            gaps = {text[a + 1 : b] for a, b in pairwise(stand) if b > a + 1}
+            if any(text[stand[n] + 1 : stand[n] + 2] != "." for n in initials):
+                continue  # "a rose"
+            gaps = {(n, text[a + 1 : b]) for n, (a, b) in enumerate(pairwise(stand)) if b > a + 1}
             if one_word and not gaps:
                 continue  # a name that is also a word: the finder decided by its capitals
-            if all(gap in value or _JOIN.fullmatch(gap) for gap in gaps):
+            if all(
+                gap in value or (_AFTER_INITIAL if n in initials else _JOIN).fullmatch(gap)
+                for n, gap in gaps
+            ):
                 hits.append((start, end, value, category))
     return hits
 

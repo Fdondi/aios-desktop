@@ -115,8 +115,9 @@ def check_switched_on(session: Session) -> None:
 
 class DetailsCheck:
     """Checks the library in the background (B20), the collections switched on first. ``wanted``:
-    whether there is anything to check for; without a linked model the names model, a few hundred
-    megabytes, is not loaded for it."""
+    whether an AI model is linked. Without one only the collections switched on are checked: for a
+    library nobody means to use with a linked model, the names model, a few hundred megabytes, is
+    not loaded."""
 
     def __init__(
         self,
@@ -160,12 +161,13 @@ class DetailsCheck:
 
     def step(self) -> bool:
         """Check the next document. True if there was one."""
-        if rules.documents_locked() or not self._wanted() or self._generations.busy():
+        if rules.documents_locked() or self._generations.busy():
             return False
-        by = documents.version()
+        by, switched_on = documents.version(), not self._wanted()
         with self._db.session() as session:
             failed = {doc_id for doc_id, version in self._failed if version == by}
-            doc_id = next((d for d in repo.unchecked(session, by) if d not in failed), None)
+            waiting = repo.unchecked(session, by, switched_on)
+            doc_id = next((d for d in waiting if d not in failed), None)
             doc = repo.get(session, doc_id) if doc_id is not None else None
             if doc_id is None or doc is None:
                 return False

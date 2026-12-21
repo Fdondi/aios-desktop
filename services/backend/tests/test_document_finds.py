@@ -272,6 +272,23 @@ def test_ac_DM_B20_the_check_gives_way_and_goes_on(
     assert finds.DetailsCheck(db, generations, wanted=lambda: False).step() is False
 
 
+def test_ac_DM_B20_without_a_linked_model_only_what_is_switched_on_is_checked(
+    chat: TestClient, db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The screen says "Checking 1 document": that number must go down. A library nobody switched
+    on does not load the names model."""
+    doc_id = added(chat, tmp_path, LETTER)
+    write_docx(tmp_path / "other.docx", "Marco Rossi")
+    other = add(chat, tmp_path / "other.docx", collection="Private")[0]["id"]
+    check = finds.DetailsCheck(db, Generations(), wanted=lambda: False)
+    assert check.step() is False
+    monkeypatch.setattr(finds, "check_switched_on", lambda _session: None)  # as in the app
+    switch(chat, "Contracts")
+    assert check.step() is True and check.step() is False
+    assert doc_of(chat, doc_id)["private"]["checked"] is True
+    assert doc_of(chat, other)["private"]["checked"] is False
+
+
 def test_ac_DM_a_document_removed_while_it_is_checked(
     chat: TestClient, db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

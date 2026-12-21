@@ -147,6 +147,24 @@ def test_ac_DM_the_leak_check_leaves_other_words(text: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "sent"),
+    [
+        ("Signed by A. Rose.", "Signed by [PERSON_1]."),
+        ("Signed by A.Rose.", "Signed by [PERSON_1]."),
+        ("Signed by A.Rose. She likes a rose.", "Signed by [PERSON_1]. She likes a rose."),
+        ("Signed by A.\nRose. She likes a rose.", "Signed by [PERSON_1]. She likes a rose."),
+        ("Signed by A Rose. She likes a rose.", None),  # no dot: only the names model can tell
+        ("He gave her a rose.", None),
+        ("The sun rose. A rose is red.", None),
+        ("A question arose.", None),
+    ],
+)
+def test_ac_DM_B11_an_initial_is_told_from_a_word_by_its_dot(text: str, sent: str | None) -> None:
+    out = ask([Part(text, finds=()), Part(" ok?")], {"Anna Rose": "PERSON"})
+    assert out.parts[0].text == (sent or text)
+
+
 def test_ac_DM_T12_a_value_that_cannot_be_hidden_stops_the_send(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
