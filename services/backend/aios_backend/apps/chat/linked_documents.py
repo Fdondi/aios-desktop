@@ -29,7 +29,7 @@ from aios_backend.apps.chat.answers import ModelInfo
 from aios_backend.apps.chat.files import FILES_NOTE
 from aios_backend.errors import AppError, not_found
 from aios_backend.library import door, search
-from aios_backend.library.kinds import Kind
+from aios_backend.library.kinds import Kind, about_own
 from aios_backend.privacy.masker import Part
 from db.models import ChatFile, Conversation, Message
 
@@ -91,13 +91,20 @@ def library_answer(
     budget_tokens: int,
 ) -> documents.Plan | None:
     """The answer to a question about the library itself, written by code (F8). Nothing is sent
-    for it, so it needs no Allow once. None: any other question."""
+    for it, so it needs no Allow once. None: any other question, also one about documents that
+    are not the person's ("how many files does Linux open?"), unless a search finds some here."""
     asked = (question, "resource", info, budget_tokens, history, mode, collection)
     found = documents.plan(session, *asked)
-    if found is None or not documents.about_library(question, found.kind):
+    if found is None or not (
+        documents.about_library(question, found.kind) or documents.only_points(question, found.kind)
+    ):
+        return None
+    if documents.the_one(session, question, found.kind, search.scope(session, collection)):
         return None
     plan = documents.plan(session, question, "local", *asked[2:])
     if plan is None or plan.written is None:
+        return None
+    if not (about_own(question) or plan.sources or plan.meta.get("saved")):
         return None
     plan.meta["here"] = True
     return plan
@@ -130,6 +137,15 @@ def pick(
         return None  # ``library_answer`` (R6)
     everywhere = search.scope(session, collection)
     leave = replace(everywhere, among=door.may_leave(session, restricted(session, conv)))
+    if one := documents.the_one(session, question, found.kind, everywhere):
+        open_ = one in (leave.among or ())
+        return Pick(
+            passages=_spread(session, [one], room) if open_ else [],
+            kind=found.kind,
+            meta={k: v for k, v in found.meta.items() if k != "local_only"}
+            | {"documents": int(open_)},
+            left_out=int(not open_),
+        )
     previous, earlier = documents.earlier(history)
     across = found.kind is Kind.ACROSS
 

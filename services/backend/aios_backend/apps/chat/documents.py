@@ -173,15 +173,23 @@ def sent_docs(history: list[Message]) -> list[str]:
 def about_library(question: str, kind: Kind) -> bool:
     """A question about the library itself: which documents, how many, what they hold together.
     AIOS answers it by code, from the catalogue (R7)."""
-    return (
-        kind in (Kind.FIND, Kind.SUMMARISE)
-        or asks_access(question)
-        or asks_count(question)
-        or _only_points(question, kind)
-    )
+    return kind in (Kind.FIND, Kind.SUMMARISE) or asks_access(question) or asks_count(question)
 
 
-def _only_points(question: str, kind: Kind) -> bool:
+def the_one(session: Session, question: str, kind: Kind, where: search.Scope) -> str | None:
+    """The document a question asks the summary of, when it is one."""
+    if about_library(question, kind):
+        return None
+    if only_points(question, kind):
+        docs = search.catalogue_docs(session, where)
+    elif asks_summary(question):
+        docs = [d for d in _named(session, question, where)[0] if d.status == "ready"]
+    else:
+        return None
+    return docs[0].id if len(docs) == 1 else None
+
+
+def only_points(question: str, kind: Kind) -> bool:
     """ "Could you read my documents?": nothing to look for but the documents themselves."""
     return (
         kind in (Kind.ANSWER, Kind.ACROSS)
@@ -227,11 +235,7 @@ def plan(
         return _saved_list(session, question, provider)
     where = search.scope(session, collection)
     previous, earlier_docs = earlier(history)
-    scored = search.named_scored(session, question, where)
-    top = scored[0][0] if scored else 0.0
-    names = _one_per_group([d for s, d in scored if s >= top - 1e-9])
-    # Named strongly: by its whole name, or by every distinctive word of it.
-    strong = top >= search.STRONG_NAME
+    names, strong = _named(session, question, where)
     kind = classify(question)
     if kind is Kind.NONE and previous is not None and is_follow_up(question):
         kind = Kind.ANSWER  # a short follow-up to an answer from documents (C10)
@@ -295,7 +299,7 @@ def plan(
     if asks_count(question):  # a count comes from the catalogue, by code (R7)
         text = listing.count_text(session, where, cover)
         return Plan(Kind.SUMMARISE, written=text, meta={**meta, "kind": "summarise", "used": True})
-    if _only_points(question, kind):
+    if only_points(question, kind):
         # One document: its summary; more: what the library holds.
         ready = search.catalogue_docs(session, where)
         if len(ready) == 1:
@@ -508,6 +512,15 @@ def _summary_of(session: Session, doc: search.Doc, meta: dict[str, Any]) -> Plan
             "used": True,
         },
     )
+
+
+def _named(session: Session, question: str, where: search.Scope) -> tuple[list[search.Doc], bool]:
+    """The documents the question names best, and whether it names them strongly: by the whole
+    name, or by every distinctive word of it."""
+    scored = search.named_scored(session, question, where)
+    top = scored[0][0] if scored else 0.0
+    names = _one_per_group([d for s, d in scored if s >= top - 1e-9])
+    return names, top >= search.STRONG_NAME
 
 
 def _one_per_group(docs: list[search.Doc]) -> list[search.Doc]:

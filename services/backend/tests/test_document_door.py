@@ -524,6 +524,34 @@ def test_ac_DM_F8_a_question_about_the_library_is_answered_here(
     assert "lease" not in request(answers)
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Summarise the lease document",
+        "What is the lease file about?",
+        "Could you read my documents?",
+    ],
+)
+def test_ac_DM_F8_the_summary_of_one_document_goes_from_its_parts(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, question: str
+) -> None:
+    """What one document says is for the linked model, as for a chosen file: parts spread over it,
+    not only the ones that hold a word of the question."""
+    text = (
+        "This lease is for the flat.\n\n" + "The garden is shared. " * 200 + "\n\nNotice: 60 days."
+    )
+    doc_id = lease(api, tmp_path, text)
+    seen = show(api, conv, question, knowledge_mode="auto")
+    assert [d["doc_id"] for d in seen["documents"]] == [doc_id] and seen["here"] is False
+    sent = send(api, conv, question, knowledge_mode="auto", prepared_id=seen["prepared_id"])
+    assert sent.status_code == 200, sent.text
+    assert "60 days" in request(answers) and "lease.docx" not in request(answers).split(question)[0]
+    # Kept here, it is only counted (F13).
+    assert api.put(f"/knowledge/{doc_id}/linked", json={"kept": True}).status_code == 200
+    seen = show(api, conv, question, knowledge_mode="auto")
+    assert (seen["parts"], seen["left_out"]) == ([], 1)
+
+
 @pytest.mark.parametrize(("by", "kept"), [("resource", True), ("local", False)])
 def test_ac_DM_F8_a_linked_models_summary_is_kept_after_an_answer_from_here(
     api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, db: Database,
@@ -563,7 +591,16 @@ def test_ac_DM_F8_asked_again_it_is_answered_here_again(
 
 @pytest.mark.parametrize(
     ("question", "mode"),
-    [("Hello there", "auto"), (AUTO, "auto"), (LIBRARY[0], "off"), (LIBRARY[0], None)],
+    [
+        ("Hello there", "auto"),
+        (AUTO, "auto"),
+        (LIBRARY[0], "off"),
+        (LIBRARY[0], None),
+        # About documents, but not the person's own.
+        ("How many files does Linux open by default?", "auto"),
+        ("List the files in a Django project", "auto"),
+        ("Summarise all the files in this repo", "auto"),
+    ],
 )
 def test_ac_DM_T10_every_other_question_still_needs_allow_once(
     api: TestClient,

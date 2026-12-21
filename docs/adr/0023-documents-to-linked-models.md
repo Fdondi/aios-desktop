@@ -48,6 +48,9 @@ kept both kinds of text on this computer until D1.
   AIOS writes that answer by code, on this computer, and the conversation stays on its model (F8).
   Nothing is sent, so nothing is asked, and evidence says "local". Later questions tell the linked
   model only that AIOS answered here.
+  This is only for questions about the person's own documents: "how many files does Linux open?"
+  goes to the model as before. The summary of one document is a question about what it says, so
+  parts spread over it are sent, after Allow once, as for a chosen file.
 - **The record holds no real value.** `masking_parts` keeps each part as it was sent, with
   placeholders. It belongs to the message and to the document or file, so removing either removes
   the text in the same step (R15).
