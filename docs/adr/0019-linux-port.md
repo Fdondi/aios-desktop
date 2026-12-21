@@ -25,8 +25,10 @@ the process contract. Nothing in the rules is new: they are the Windows rules st
   writer, never to an engine. At start the backend checks the key store once by looking up an entry
   that does not exist: a locked login keyring shows Ubuntu's unlock prompt there. Any other backend,
   a keyring that stays locked or no Secret Service at all ends the backend with exit code 5 before
-  settings load, so nothing is written. Electron shows "AIOS keeps its keys in your login keyring…"
-  with Retry. There is no fallback store. The same check runs on Windows; it reads nothing new there.
+  settings load, so the backend writes nothing: no key, no database. Electron main notes the failed
+  start in its log; it makes that folder private (0700), and only after the `shipped` check. Electron
+  shows "AIOS keeps its keys in your login keyring…" with Retry. There is no fallback store. The same
+  check runs on Windows; it reads nothing new there.
 - **Environments (B5, B8, R7).** Electron main gives the backend `HOME`, `XDG_DATA_HOME` (when
   set), `DBUS_SESSION_BUS_ADDRESS`, and `HTTPS_PROXY` / `NO_PROXY` (when set, from either spelling).
   Each engine gets `PATH` and `LD_LIBRARY_PATH` (its own folder) and `HOME`, `XDG_CONFIG_HOME`,
@@ -45,7 +47,8 @@ the process contract. Nothing in the rules is new: they are the Windows rules st
 - **Electron main (B8).** The installed backend is `resources/backend/backend`, started in its own
   process group (`detached`); stopping it sends SIGKILL to the group, as `taskkill /T /F` does on
   Windows. There is no update check on Linux and the update feed is never contacted (P6, R10):
-  Settings says how to install a newer `.deb` by hand.
+  Settings says how to install a newer `.deb` by hand. The backend still fetches the price list for
+  cloud AI models from the same host, as on Windows; Settings › Privacy says so.
 - **Encrypted store (B11, R11).** `sqlcipher3==0.6.4` with SQLCipher 4.19.0 community on Linux too:
   its manylinux_2_28 x86_64 wheel, the same release Windows ships (ADR 0015 updated).
 - **Engines (B12, R11).** llama-server and whisper-server, CPU and Vulkan, built from the pinned

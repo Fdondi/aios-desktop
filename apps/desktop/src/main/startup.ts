@@ -23,7 +23,7 @@ export function errorCode(err: unknown): string {
 
 /** The backend's exit code when chats.db was written by a newer AIOS (C-04 rollback). */
 export const NEWER_DATA_CODE = "backend_exit_4";
-/** The backend's exit code when the OS key store is locked or missing (R3); nothing was written. */
+/** The backend's exit code when the OS key store is locked or missing (R3); the backend wrote nothing. */
 export const KEY_STORE_CODE = "backend_exit_5";
 
 /** The "could not start" dialog text for an error code. Retrying never helps with newer data.

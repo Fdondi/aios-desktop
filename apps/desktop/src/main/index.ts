@@ -37,8 +37,6 @@ app.on("second-instance", () => {
 
 app.whenReady().then(async () => {
   if (!primary) return;
-  const logs = currentPlatform().logsDir(app.isPackaged);
-  if (logs) configureLogFile(logs);
   // The installed app runs only on an OS AIOS ships for. Development builds may run elsewhere so
   // the code can be worked on, but they are never shipped.
   if (app.isPackaged && !currentPlatform().shipped) {
@@ -46,6 +44,9 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+  // Only after that check: a refused start leaves no folder behind (B14).
+  const logs = currentPlatform().logsDir(app.isPackaged);
+  if (logs) configureLogFile(logs);
   const backend = await runStartup({
     showStarting: () => void showStarting(),
     startBackend: () => startBackend(),
