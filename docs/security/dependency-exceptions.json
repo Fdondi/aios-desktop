@@ -1,4 +1,12 @@
 {
   "_readme": "B-05 exceptions record. A dependency-scan finding listed here does not fail the build. Each entry needs: id (GHSA-/CVE-/PYSEC- id as reported), package, reason, approved_by, review_by (YYYY-MM-DD). Expired entries fail the build again.",
-  "exceptions": []
+  "exceptions": [
+    {
+      "id": "CVE-2026-137940",
+      "package": "pillow",
+      "reason": "No fixed version of pillow yet. The finding is an ImageMath divide or modulo crash on a crafted image; AIOS never calls ImageMath. pillow comes only through python-pptx, which uses it to read picture sizes. Upgrade when pillow releases a fix.",
+      "approved_by": "TO FILL IN",
+      "review_by": "2027-01-22"
+    }
+  ]
 }
