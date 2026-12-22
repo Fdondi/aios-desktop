@@ -8,7 +8,10 @@
 * If the GPU build fails to start or crashes, it switches to the CPU build for the rest of the
   session, restarts at once and reports ``engine_cpu_fallback`` on ``/health`` (MVP 4.3). A
   caller whose request died with the GPU engine (``lost_gpu()``) retries it once, so the user
-  still gets that answer from the CPU build.
+  still gets that answer from the CPU build. A model started with a step size bigger than the
+  default (``fit.step_size``) is first tried once more on the GPU build at the default step:
+  the bigger step's buffers are the likeliest reason it did not fit on the card. That model
+  keeps the default step for the rest of the session.
 * A watcher checks every second that the engine is still running and unloads it after an
   idle period; the next request starts it again.
 * Every engine runs in the backend's kill-on-close Job Object (IPC-50); orphans from a crash
@@ -25,6 +28,7 @@ from pathlib import Path
 from aios_backend.components import Components, ComponentState
 from aios_backend.engine.job import ChildJob, kill_on_close_job
 from aios_backend.engine.launcher import (
+    DEFAULT_STEP,
     EXE,
     Device,
     Engine,
@@ -59,7 +63,7 @@ class EngineBusy(Exception):
     """Another model is loaded and still answering; it was not cut off (D-05)."""
 
 
-StartFn = Callable[[Path, Path, Path, ChildJob, str], Engine]
+StartFn = Callable[[Path, Path, Path, ChildJob, str, int], Engine]
 ProbeFn = Callable[[Path, Path], list[str]]
 DevicesFn = Callable[[Path, Path], list[Device]]
 
@@ -79,6 +83,7 @@ class EngineManager:
         probe_fn: ProbeFn = list_gpus,
         devices_fn: DevicesFn = probe_devices,
         model_fn: Callable[[], Path | None] | None = None,
+        step_fn: Callable[[Path], int] | None = None,
     ) -> None:
         self._root = engine_root  # holds cpu/ and vulkan/
         self._models_dir = models_dir
@@ -93,6 +98,8 @@ class EngineManager:
         # Which model file to load when none is asked for: the default installed model
         # (aios_backend.local), else the first .gguf in the models folder.
         self._model_fn = model_fn or (lambda: find_model(self._models_dir))
+        # The GPU build's step size for a model file (fit.step_size, through aios_backend.local).
+        self._step_fn = step_fn or (lambda _model: DEFAULT_STEP)
 
         self._engine: Engine | None = None
         self._lock = asyncio.Lock()
@@ -101,6 +108,8 @@ class EngineManager:
         self._last_used = 0.0
         self._has_gpu: bool | None = None  # probed once, on the first start
         self._cpu_fallback = False
+        self._engine_step = DEFAULT_STEP  # the running engine's step size (-b/-ub)
+        self._default_step: set[Path] = set()  # models that failed at a bigger step
         self._watcher: asyncio.Task[None] | None = None
 
     # ---- lifetime -------------------------------------------------------------------------
@@ -236,7 +245,8 @@ class EngineManager:
 
     async def lost_gpu(self, engine: Engine, wait_s: float = 3.0) -> bool:
         """True if ``engine`` is the GPU build and has exited (a request to it just failed).
-        The caller may then retry once: the next ``use()`` runs on the CPU build."""
+        The caller may then retry once: the next ``use()`` runs on the GPU build at the default
+        step size if the model had a bigger one, otherwise on the CPU build."""
         if engine.build != Build.VULKAN:
             return False
         deadline = time.monotonic() + wait_s
@@ -252,17 +262,28 @@ class EngineManager:
             raise NoModel
         build = await self._pick_build()
         self._set(ComponentState.STARTING, build, model)
+        step = DEFAULT_STEP
+        if build is Build.VULKAN and _key(model) not in self._default_step:
+            step = await asyncio.to_thread(self._step_fn, model)
         try:
             engine = await asyncio.to_thread(
-                self._start_fn, self._root / build, model, self._temp_dir, self._job, build.value
+                self._start_fn,
+                self._root / build,
+                model,
+                self._temp_dir,
+                self._job,
+                build.value,
+                step,
             )
         except EngineError as exc:
             if build is Build.CPU:
                 self._set(ComponentState.FAILED)
                 raise
-            self._fall_back(str(exc))
+            if not self._smaller_step(model, step, str(exc)):
+                self._fall_back(str(exc))
             return await self._start(model)
         self._engine = engine
+        self._engine_step = step
         self._last_used = time.monotonic()
         self._set(ComponentState.OK, build, model)
         return engine
@@ -290,7 +311,9 @@ class EngineManager:
             error_code=str(engine.process.returncode),
         )
         crashed = Build(engine.build)
-        if crashed is Build.VULKAN:
+        if crashed is Build.VULKAN and not self._smaller_step(
+            engine.model, self._engine_step, "engine_crashed"
+        ):
             self._fall_back("engine_crashed")
         self._set(ComponentState.FAILED)
         return crashed
@@ -302,6 +325,15 @@ class EngineManager:
         self._engine = None
         await asyncio.to_thread(engine.stop)
         self._set(ComponentState.NOT_STARTED)
+
+    def _smaller_step(self, model: Path, step: int, reason: str) -> bool:
+        """The GPU build failed with ``model`` at ``step``. True if it is tried once more at the
+        default step (the step was bigger); the CPU build is the next fallback after that."""
+        if step <= DEFAULT_STEP:
+            return False
+        self._default_step.add(_key(model))
+        log_event(log, "engine_gpu_default_step", error_code=reason, count=step)
+        return True
 
     def _fall_back(self, reason: str) -> None:
         self._cpu_fallback = True
@@ -332,7 +364,8 @@ class EngineManager:
 
     async def _check(self) -> None:
         if self._reap() is Build.VULKAN:
-            # MVP 4.3: a GPU crash restarts the engine on the CPU build at once.
+            # MVP 4.3: a GPU crash restarts the engine at once: on the CPU build, or first on
+            # the GPU build at the default step size (``_smaller_step``).
             with contextlib.suppress(NoModel, EngineError):
                 await self._start()
             return
@@ -346,6 +379,13 @@ class EngineManager:
             self._set(ComponentState.NOT_STARTED)
             self._c.engine_idle_unloaded = True
             log_event(log, "engine_idle_unloaded", component=engine.build)
+
+
+def _key(model: Path) -> Path:
+    try:
+        return model.resolve()
+    except OSError:
+        return model
 
 
 def _same_file(a: Path, b: Path) -> bool:
