@@ -498,7 +498,7 @@ export const api = {
         }
         searchId = searched.searchId ?? undefined
       }
-      const endLive = watchAnswer(id, null)
+      const endLive = watchAnswer(id, null, true)
       try {
         const exchange = searchId
           ? await bridge().conversations.regenerate(id, allowed, knowledgeIds, answer.sendOnce, mode, searchId)
@@ -517,6 +517,7 @@ export const api = {
           await Promise.all([loadMessages(id), refreshEvents()]).catch(() => undefined)
           useStore.setState({ resourceRefusal: { conversation_id: id, code } })
         } else {
+          await loadMessages(id).catch(() => undefined) // the earlier answer, cleared when asked again
           reportFailure(err, 'Not asked again')
         }
       }

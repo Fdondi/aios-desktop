@@ -905,10 +905,12 @@ export function longHistory(
 
 /**
  * Show an answer while it is written (GET /conversations/{id}/generation reports the text so far).
- * `question`: the words just sent, shown at once as the person's message. Returns a function that
- * ends the live view; the stored messages are loaded after the call, replacing what was shown.
+ * `question`: the words just sent, shown at once as the person's message. `again`: Ask again, so
+ * the earlier answer is cleared at once. Carrying on here after a cut-off answer is neither: that
+ * answer stays as it is, and the new one is written below it. Returns a function that ends the
+ * live view; the stored messages are loaded after the call, replacing what was shown.
  */
-export function watchAnswer(conversationId: string, question: string | null): () => void {
+export function watchAnswer(conversationId: string, question: string | null, again = false): () => void {
   const conv = useStore.getState().conversations.find((c) => c.id === conversationId);
   const tempId = `sending-${Date.now()}`;
   if (question !== null && conv) {
@@ -927,6 +929,20 @@ export function watchAnswer(conversationId: string, question: string | null): ()
       created_at: new Date().toISOString(),
     };
     useStore.setState((s) => ({ messages: [...s.messages, pending] }));
+  }
+  if (again) {
+    // Ask again: the earlier answer goes at once, with what came with it (sources, web, cost), so
+    // it does not look as if nothing happened until the first new word. A failure reloads it.
+    useStore.setState((s) => {
+      const last = s.messages.filter((m) => m.conversation_id === conversationId).at(-1);
+      if (!last || last.role !== "assistant") return {};
+      const { id, role, classification_effective, classification_source, provider, model_id, created_at, previous_versions, divider_before } = last;
+      const cleared: Message = {
+        id, conversation_id: conversationId, role, classification_effective, classification_source, provider, model_id, created_at,
+        previous_versions, divider_before, content: "", status: "streaming", prompt_tokens: 0, completion_tokens: 0,
+      };
+      return { messages: s.messages.map((m) => (m.id === id ? cleared : m)) };
+    });
   }
   let done = false;
   const tick = async () => {
