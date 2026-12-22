@@ -31,6 +31,10 @@ class Generation:
     # The answer so far, for the desktop app's live view (GET .../generation). Memory only:
     # never stored or logged here; the finished answer is stored by chat as usual.
     text: str = ""
+    # A document being changed (documents F10): the parts being written again and the one being
+    # written now, for its card. Memory only, as the text is.
+    changing: dict[str, Any] | None = None
+    section: int | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
     finished: threading.Event = field(default_factory=threading.Event)
     result: Any = None  # the final message, set by chat when the answer is stored

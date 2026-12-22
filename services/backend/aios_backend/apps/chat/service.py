@@ -440,6 +440,7 @@ def message_out(session: Session, messages: list[Message]) -> list[MessageOut]:
     saved = repo.sources(session, [m.id for m in messages if m.knowledge])
     kept = repo.saved_answers(session, [m.id for m in messages if m.role == "assistant"])
     asked = repo.message_files(session, [m.id for m in messages if m.role == "user"])
+    cards = repo.documents_for_messages(session, [m.id for m in messages if m.role == "assistant"])
     out = []
     for m in messages:
         seq = seqs.get(m.evidence_outbox_id) if m.evidence_outbox_id else None
@@ -455,17 +456,49 @@ def message_out(session: Session, messages: list[Message]) -> list[MessageOut]:
                     "hidden": shown[0] if shown else None,
                     "sent_as_is": shown[1] if shown else None,
                     "web": web.get(m.id),
-                    "knowledge": _knowledge_of(m),
+                    "knowledge": _shown_knowledge(m),
                     "sources": _sources_out(saved.get(m.id, [])),
                     "saved_doc_id": kept.get(m.id),
                     "files": [
                         {"file_id": f.file_id, "name": f.name, "kind": f.kind, "read": f.read}
                         for f in asked.get(m.id, [])
                     ],
+                    **_document_line(m, cards.get(m.id)),
                 }
             )
         )
     return out
+
+
+_DOCUMENT_MARKS = ("document", "document_deleted", "asked_for")
+
+
+def _shown_knowledge(m: Message) -> dict[str, object] | None:
+    """What an answer says about My secure knowledge. A line about a document keeps its own
+    mark (``drafting._card_meta``) for staying behind, not for the window."""
+    meta = _knowledge_of(m)
+    return None if meta is not None and meta.get("kind") in _DOCUMENT_MARKS else meta
+
+
+def _document_line(m: Message, current: str | None) -> dict[str, object]:
+    """A message about a document (Documents as output F6, F10, R13): which document and version
+    a card or change line is about, a line left by a deleted document, or what was picked with
+    Create a document."""
+    meta = _knowledge_of(m) or {}
+    kind = meta.get("kind")
+    version = meta.get("version")
+    asked = meta.get("asked_for")
+    return {
+        "document_id": current
+        or (str(meta["document_id"]) if kind == "document" and meta.get("document_id") else None),
+        "document_version": version
+        if isinstance(version, int)
+        else (1 if kind == "document" else None),
+        "document_deleted": kind == "document_deleted",
+        "asked_for": asked
+        if kind == "asked_for" and asked in ("document", "workbook", "presentation")
+        else None,
+    }
 
 
 def _knowledge_of(m: Message) -> dict[str, object] | None:

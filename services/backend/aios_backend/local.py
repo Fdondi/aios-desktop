@@ -127,10 +127,17 @@ class LocalModels:
         return with_system_prompt(SYSTEM_PROMPT, messages)
 
     def answer(
-        self, provider: str, model_id: str, messages: list[dict[str, str]]
+        self,
+        provider: str,
+        model_id: str,
+        messages: list[dict[str, str]],
+        json_schema: dict[str, object] | None = None,
     ) -> engine_client.Streamed:
+        """``json_schema``: llama-server holds the reply to it (Documents as output B9)."""
         out = engine_client.Streamed()
-        out._chunks = self._answer(provider, model_id, self.prepare(provider, messages), out)
+        out._chunks = self._answer(
+            provider, model_id, self.prepare(provider, messages), out, json_schema
+        )
         return out
 
     def _answer(
@@ -139,6 +146,7 @@ class LocalModels:
         model_id: str,
         messages: list[dict[str, str]],
         out: engine_client.Streamed,
+        json_schema: dict[str, object] | None = None,
     ) -> Iterator[str]:
         model = self._installed(model_id)
         if provider != "local" or model is None:
@@ -150,7 +158,7 @@ class LocalModels:
             try:
                 if out.aborted:  # Stop pressed while the engine was being made ready
                     raise engine_client.EngineAnswerError("stopped")
-                stream = engine_client.stream_chat(engine, messages)
+                stream = engine_client.stream_chat(engine, messages, json_schema=json_schema)
                 out._inner = stream  # Stop reaches the engine request (``Streamed.abort``)
                 if out.aborted:
                     stream.abort()

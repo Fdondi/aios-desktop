@@ -5,6 +5,7 @@ import { WindowFrame } from '@/app/WindowFrame'
 import { AppLayout } from '@/app/AppLayout'
 import { ProjectLayout } from '@/app/ProjectLayout'
 import { HomeView } from '@/features/home/HomeView'
+import { DocumentsTab } from '@/features/documents/DocumentsTab'
 import { ConversationsView } from '@/features/chat/ConversationsView'
 import { ActivityView } from '@/features/activity/ActivityView'
 import { ProjectSettingsView } from '@/features/projects/ProjectSettingsView'
@@ -74,6 +75,7 @@ export default function App() {
             <Route index element={<ConversationsView />} />
             <Route path="c/:conversationId" element={<ConversationsView />} />
             <Route path="activity" element={<ActivityView />} />
+            <Route path="documents" element={<DocumentsTab />} />
             <Route path="media" element={<MediaView />} />
             <Route path="evidence" element={<EvidenceRedirect />} />
             <Route path="settings" element={<ProjectSettingsView />} />

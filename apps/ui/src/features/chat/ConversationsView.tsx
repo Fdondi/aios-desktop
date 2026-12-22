@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/feedback'
 import { ConversationList } from './ConversationList'
 import { ChatPane } from './ChatPane'
+import { DocumentView } from '@/features/documents/DocumentView'
+import { useDocuments } from '@/features/documents/store'
 
 export function ConversationsView() {
   const { projectId, conversationId } = useParams()
@@ -18,12 +20,15 @@ export function ConversationsView() {
   // Lab builds only: a project can start its new conversations on the company server.
   const startsOnCompany = useStore((s) => s.health.company.enabled && s.health.company.reachable) && !!project?.company_ai_enabled
 
+  // Documents as output (F7): the document opens beside the conversation, and the list makes room.
+  const viewing = useDocuments((s) => !!conversation && s.view?.conversationId === conversation.id)
+
   if (!project) return <Navigate to="/" replace />
   if (conversationId && (!conversation || conversation.project_id !== project.id)) return <Navigate to={`/projects/${project.id}`} replace />
 
   return (
     <div className="flex min-h-0 flex-1">
-      {(!single || !conversation) && <ConversationList project={project} activeId={conversationId} full={single} />}
+      {(!single || !conversation) && !viewing && <ConversationList project={project} activeId={conversationId} full={single} />}
       {(!single || conversation) && (
       <div className="flex min-w-0 flex-1 flex-col bg-white">
         {conversation ? (
@@ -53,6 +58,7 @@ export function ConversationsView() {
         )}
       </div>
       )}
+      {viewing && !single && <DocumentView />}
     </div>
   )
 }

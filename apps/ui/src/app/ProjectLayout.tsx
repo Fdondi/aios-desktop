@@ -10,6 +10,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from
 import { Callout } from '@/components/ui/feedback'
 import { ChangeClassDialog, DeleteProjectDialog, RenameDialog } from '@/features/projects/ProjectDialogs'
 import { ExportProjectDialog, ImportPackageDialog } from '@/features/projects/PackageDialogs'
+import { useProjectDocuments } from '@/features/documents/DocumentsTab'
 
 export function ProjectLayout() {
   const { projectId } = useParams()
@@ -18,6 +19,8 @@ export function ProjectLayout() {
   const companyFlag = useStore((s) => s.health.company.enabled)
   const convCount = useStore((s) => s.conversations.filter((c) => c.project_id === projectId && !c.archived).length)
   const activityCount = useStore((s) => s.events.filter((e) => e.project_id === projectId || e.project_id === undefined).length)
+  // Documents as output (F14): the project's documents, counted on their tab.
+  const documents = useProjectDocuments(projectId)
   const navigate = useNavigate()
   const location = useLocation()
   const [rename, setRename] = useState(false)
@@ -39,7 +42,9 @@ export function ProjectLayout() {
       ? 'settings'
       : location.pathname.endsWith('/media')
         ? 'media'
-        : 'conversations'
+        : location.pathname.endsWith('/documents')
+          ? 'documents'
+          : 'conversations'
 
   const newConversation = async () => {
     const conv = await api.conversations.create(project.id)
@@ -99,6 +104,7 @@ export function ProjectLayout() {
           className="mt-1"
           items={[
             { label: 'Conversations', active: tab === 'conversations', onSelect: () => navigate(base), count: convCount },
+            { label: 'Documents', active: tab === 'documents', onSelect: () => navigate(`${base}/documents`), count: documents?.length ?? 0 },
             // Pictures and videos are made on the company server: the tab shows only where one is set up (R-7).
             ...(companyFlag ? [{ label: 'Images & video', active: tab === 'media', onSelect: () => navigate(`${base}/media`) }] : []),
             { label: 'Activity', active: tab === 'activity', onSelect: () => navigate(`${base}/activity`), count: activityCount },

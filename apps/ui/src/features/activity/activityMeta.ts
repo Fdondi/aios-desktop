@@ -72,6 +72,10 @@ export function eventArt(row: Pick<ActivityRow, 'event' | 'line'>): string {
       return ART.addDocument
     case 'file_used':
     case 'file_removed':
+    case 'document_created':
+    case 'document_changed':
+    case 'document_exported':
+    case 'document_deleted':
       return ART.document
     case 'knowledge_removed':
     case 'knowledge_saved':

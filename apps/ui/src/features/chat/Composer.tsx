@@ -9,7 +9,7 @@ import { selectCompanyModelName, useStore } from '@/lib/store'
 import { isChatResource, resourceForModel, resourceModels, type Conversation, type LinkedResource } from '@/lib/types'
 import { cn } from '@/lib/cn'
 import { RESOURCE_LOGO } from '@/assets/icons'
-import { messageLimitWords, modelLabel, sizeBlurb } from '@/lib/words'
+import { messageLimitWords, modelLabel, sizeBlurb, sizeWord } from '@/lib/words'
 import { STARTERS } from '@/data/stack'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/feedback'
@@ -28,6 +28,8 @@ import { RecordingButton, RecordingPanel } from '@/features/voice/RecordingPanel
 import { useRecording } from '@/features/voice/useRecording'
 import { AddFilesButton, FileChips, pasteFiles, useFileDrop } from '@/features/attachments/Files'
 import { useConversationFiles } from '@/features/attachments/store'
+import { CreateDocumentButton, PICK_WORDS } from '@/features/documents/Menus'
+import { askForDocument, stopDocument, useDocuments } from '@/features/documents/store'
 
 /** Text another screen handed over through router state, for example Home's ask box when a message could not be sent. */
 function handedOverText(state: unknown): string | null {
@@ -66,7 +68,12 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
   const companyFlag = useStore((s) => s.health.company.enabled)
   const company = useStore((s) => s.health.company)
   const pendingText = useStore((s) => s.continueLocally?.pending_text ?? s.modelChoice?.pending_text)
-  const busy = !!generation && generation.conversation_id === conversation.id
+  // Documents as output: a plan being made or a document being written holds the box too (F5).
+  const docRunning = useDocuments((s) => !!s.running[conversation.id])
+  const docPlanning = useDocuments((s) => s.planning[conversation.id]?.phase ?? null)
+  const pick = useDocuments((s) => s.pick[conversation.id] ?? null)
+  const docBusy = docRunning || !!docPlanning
+  const busy = (!!generation && generation.conversation_id === conversation.id) || docBusy
   const otherBusy = !!generation && generation.conversation_id !== conversation.id
   // A Network security explanation holds the AI model too: sending waits for it.
   const explaining = useExplaining()
@@ -93,6 +100,8 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
       : currentModel
         ? modelLabel(currentModel)
         : 'Choose an AI model'
+  // "Standard": left out where the box is narrow, so the model's own name is still read.
+  const tierWord = !isResource && !isCompany && currentModel ? sizeWord(currentModel.tier) : null
 
   // Documents from My secure knowledge this conversation is using. This is kept in the interface only:
   // nothing is added to the message text. Once a message is in the conversation, the names are noted against it.
@@ -290,6 +299,22 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
     // Files in a conversation (F5, B10): the files that are Ready go with every question. Off this
     // computer the backend sends none of their text, and the line under the answer says so.
     const fileIds = chatFiles.filter((f) => f.status === 'ready').map((f) => f.id)
+    // Documents as output (B7, F3, F10): a request for a document gets a plan; a change to one is
+    // written as a new version. Anything else is sent as before.
+    if (!review) {
+      const asked = await askForDocument(conversation, sent, {
+        ...(ids.length ? { knowledge_ids: ids } : {}),
+        knowledge_mode: mode,
+        ...(fileIds.length ? { attachment_ids: fileIds } : {}),
+      })
+      if (asked.handled) {
+        sending.current = null
+        if (!asked.ok && asked.keepText) setText((now) => (now ? now : sent))
+        return
+      }
+      // No file wanted after all: sent as any other message, noted again with its documents.
+      sending.current = names.length ? { text: sent.trim(), names } : null
+    }
     const result = await api.conversations.send(conversation.id, sent, ids, review, mode, fileIds)
     if (result.ok) return
     // Not sent: the text comes back so nothing is lost, unless the person already typed something new.
@@ -331,12 +356,13 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
   const searchLine = searchStage || !allowWebSearch || conversation.web_search || perplexity ? <SearchLine conversation={conversation} /> : null
   const sample = sampleId ? STARTERS.find((x) => x.id === sampleId && x.example === text) : undefined
   const canSend = !!text.trim() && !busy && !waiting && !disabled && !searchStage
-  const placeholder = disabled ? 'This project is archived' : isResource ? `Write a message for ${resourceName}` : isCompany ? 'Write a message for the company server' : currentModel ? 'Ask a question, or paste text to work on' : 'Choose an AI model to start'
+  const placeholder = disabled ? 'This project is archived' : pick ? PICK_WORDS[pick].placeholder : isResource ? `Write a message for ${resourceName}` : isCompany ? 'Write a message for the company server' : currentModel ? 'Ask a question, or paste text to work on' : 'Choose an AI model to start'
 
   return (
     // The gutter matches the scrolling thread above, so the box and the messages share one centre line.
     <div className="scroll-stable shrink-0 overflow-y-hidden border-t border-line-soft bg-white px-5 pb-4 pt-3">
-      <div className="mx-auto max-w-[760px]">
+      {/* Beside an open document the box is narrow: labels shorten by the box's own width. */}
+      <div className="@container mx-auto max-w-[760px]">
         <ResourceRefusal conversation={conversation} resourceId={resource?.id} resourceName={resourceName} />
         {maskFailed && isResource && (
           <MaskFailed
@@ -445,7 +471,10 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
                     <MenuTrigger asChild disabled={isCompany || busy || disabled}>
                       <button className="inline-flex h-7 min-w-0 max-w-64 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-ink-soft transition-colors hover:bg-ink-6 hover:text-ink disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-ink-soft" disabled={isCompany || busy || disabled} aria-label={`AI model for this conversation: ${currentLabel}`}>
                         <Cpu className="size-3.5 shrink-0" />
-                        <span className="truncate">{currentLabel}</span>
+                        <span className="truncate">
+                          {tierWord && <span className="hidden @[560px]:inline">{tierWord} · </span>}
+                          {tierWord ? currentModel?.name : currentLabel}
+                        </span>
                         {!isCompany && <ChevronDown className="size-3 shrink-0 text-ink-50" />}
                       </button>
                     </MenuTrigger>
@@ -530,7 +559,7 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
                   {!busy && (voiceNotesOn || transcribing) && <RecordingButton job={recording} disabled={disabled || dictation.phase !== 'idle'} />}
                   {!busy && <MicButton onClick={dictation.start} disabled={disabled || transcribing} />}
                   {busy ? (
-                    <Button size="sm" variant="secondary" leading={<Square className="size-3 fill-current" />} onClick={() => api.conversations.stop()}>
+                    <Button size="sm" variant="secondary" leading={<Square className="size-3 fill-current" />} onClick={() => (docBusy ? void stopDocument(conversation.id) : api.conversations.stop())}>
                       Stop
                     </Button>
                   ) : (
@@ -552,8 +581,10 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
         </div>
         {/* One line under the box: what the keys do, or why sending is not possible right now. The line about documents is always there. */}
         <div className="mt-2 flex min-h-5 items-center justify-between gap-4 px-1 text-2xs text-ink-50">
-          <span className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap sm:flex">
+          <span className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex @[560px]:shrink-0 @[560px]:flex-nowrap @[560px]:whitespace-nowrap">
             <SearchSwitch conversation={conversation} disabled={disabled || busy} />
+            {/* Create a document (F3): a kind for the next message. */}
+            <CreateDocumentButton conversationId={conversation.id} disabled={disabled || busy} />
             {sendWhenRead && filesReading.length ? (
               <span role="status">
                 Send waits: AIOS is still reading {filesReading.map((f) => f.name).join(', ')}.
@@ -564,22 +595,26 @@ export function Composer({ conversation, disabled }: { conversation: Conversatio
               searchLine
             ) : disabled ? (
               'Restore the project to carry on here.'
+            ) : docPlanning === 'starting' ? (
+              'Starting up. Stop cancels the document.'
+            ) : docBusy ? (
+              'Writing a document. Stop keeps what is finished.'
             ) : busy ? (
               'Answering. Stop ends it early and keeps what is written so far.'
             ) : waiting ? (
               `${waitingWords}. You can send here when it finishes.`
             ) : (
-              <>
+              <span className="hidden items-center gap-1.5 @[560px]:flex">
                 <Kbd>Enter</Kbd> to send
                 <span className="mx-1" aria-hidden>
                   ·
                 </span>
                 <Kbd>Shift</Kbd>
                 <Kbd>Enter</Kbd> for a new line
-              </>
+              </span>
             )}
           </span>
-          <span className="min-w-0 truncate sm:text-right">
+          <span className="hidden min-w-0 truncate @[560px]:block sm:text-right">
             Add documents in{' '}
             <Link to="/knowledge" className="rounded-xs font-medium text-ink-soft underline decoration-line-strong underline-offset-2 transition-colors duration-(--duration-micro) hover:text-green hover:decoration-green">
               My secure knowledge

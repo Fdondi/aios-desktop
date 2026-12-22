@@ -16,8 +16,13 @@ hidden = (collect_submodules("aios_backend") + collect_submodules("db") + collec
           + collect_submodules("secretstorage")
           + collect_submodules("jeepney", filter=lambda name: ".trio" not in name)
           + ["sqlcipher3", "sqlcipher3.dbapi2"])
+# Documents as output (B4, B6, T10): AIOS's own .docx and .pptx templates ship as data files, and
+# so do the XML parts python-docx and python-pptx read from disk when a file gets a footer, a
+# numbering part or speaker notes.
 datas = (collect_data_files("db", include_py_files=True, includes=["migrations/**/*"])
-         + collect_data_files("aios_backend", includes=["apps/models/*.json", "provider_prices.json"])
+         + collect_data_files("aios_backend", includes=["apps/models/*.json", "provider_prices.json",
+                                                        "office/templates/*"])
+         + collect_data_files("docx") + collect_data_files("pptx")
          + collect_data_files("aios_common", includes=["platforms/*.ps1", "platforms/*.xml", "platforms/*.json"]))
 binaries = []
 for package in ("spacy", "thinc", "xx_ent_wiki_sm", "spacy_legacy", "spacy_loggers", "srsly",

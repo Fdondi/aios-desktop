@@ -76,6 +76,9 @@ class ChatRequest(BaseModel):
     stream: bool = True
     # Which side answers. Optional, default local: older callers keep working.
     provider: Literal["local", "company", "resource"] = "local"
+    # Optional: the reply is held to this JSON schema (Documents as output B9, the plan). Only
+    # the model on this computer is given it; other sides answer as usual.
+    json_schema: dict[str, Any] | None = None
 
 
 class MediaJobIn(BaseModel):
@@ -160,8 +163,21 @@ def create_gateway_app(
         messages = [m.model_dump() for m in body.messages]
         completion_id = f"chatcmpl-{uuid.uuid4().hex}"
 
+        def answer() -> Any:
+            # Only the local engine shapes its reply to a schema (`shapes_json`); other
+            # sources never see the field.
+            if (
+                body.json_schema is not None
+                and provider == "local"
+                and getattr(source, "shapes_json", False)
+            ):
+                return source.answer(  # type: ignore[call-arg]
+                    provider, info.model_id, messages, json_schema=body.json_schema
+                )
+            return source.answer(provider, info.model_id, messages)
+
         if not body.stream:
-            chunks = source.answer(provider, info.model_id, messages)
+            chunks = answer()
             text = "".join(chunks)
             whole: dict[str, Any] = {
                 "id": completion_id,
@@ -180,7 +196,7 @@ def create_gateway_app(
                 whole["usage"] = usage
             return whole
 
-        chunks = source.answer(provider, info.model_id, messages)
+        chunks = answer()
 
         def events() -> Iterator[str]:
             try:
