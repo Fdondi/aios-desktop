@@ -33,14 +33,19 @@ STREAM = str(uuid.uuid4())
 TIME = "2026-11-16T10:00:00.000Z"
 
 # Reads the writer's argv and the handshake frame from stdin, starts the writer, passes its
-# READY line on, then waits to be killed (a backend that crashes).
+# READY line on, then waits to be killed (a backend that crashes). The writer runs on the base
+# interpreter: the venv's python.exe on Windows is a launcher, and when it is killed Windows ends
+# the interpreter it started at once. The installed app has no launcher, so its writer lives on.
 STAND_IN = textwrap.dedent(
     """
-    import json, subprocess, sys, time
+    import json, os, subprocess, sys, time
     argv = json.loads(sys.stdin.readline())
+    assert argv[0] == sys.executable
+    argv[0] = sys._base_executable
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
     frame = sys.stdin.readline().encode()
     w = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL)
+                         stderr=subprocess.DEVNULL, env=env)
     w.stdin.write(frame)
     w.stdin.close()
     sys.stdout.write(w.stdout.readline().decode())
@@ -115,9 +120,8 @@ def stand_in(settings: Settings) -> Iterator[tuple[subprocess.Popen[bytes], int]
 
 def _crash(backend: subprocess.Popen[bytes], writer: psutil.Process) -> None:
     """Hard-kill the stand-in backend and everything it started except the writer. From source
-    on Windows the venv's python.exe is a launcher that runs the interpreter as its child, so
-    there are launchers between the backend and the writer; they go too, as the installed app
-    has none."""
+    on Windows the venv's python.exe is a launcher that runs the interpreter as its child: the
+    stand-in is both, and both go."""
     killed = [
         p
         for p in [

@@ -15,6 +15,8 @@ import { MaskShield } from './masking/MaskShield'
 import { UsedTheWeb, WebUsed, searchesWith } from './search/WebUsed'
 import { SaveAnswerButton } from './SaveToKnowledge'
 import { FilesRead, SentFiles } from '@/features/attachments/Files'
+import { FileIcon, PICK_WORDS, SaveAsMenu } from '@/features/documents/Menus'
+import { DocumentMessage } from '@/features/documents/Cards'
 
 /* A question opens a turn, so it has more room above it than the answer that follows. */
 
@@ -29,6 +31,15 @@ export function UserMessage({ message, highlighted, askedWith }: { message: Mess
       </div>
       {message.provider === 'resource' && <MaskShield message={message} />}
       {message.files && message.files.length > 0 && <SentFiles files={message.files} />}
+      {message.asked_for && (
+        <ul className="flex max-w-[min(78%,640px)] flex-wrap items-center justify-end gap-1.5" aria-label="Started with Create a document">
+          <li className="text-2xs leading-4 text-ink-50">Asked for:</li>
+          <li className="inline-flex h-5 max-w-full items-center gap-1 rounded-sm border border-transparent bg-green-tint px-1.5 text-2xs leading-none text-green-dark">
+            <FileIcon type={message.asked_for === 'presentation' ? 'presentation' : message.asked_for === 'workbook' ? 'xlsx' : 'docx'} className="size-3 shrink-0" />
+            <span className="leading-4">{PICK_WORDS[message.asked_for].label}</span>
+          </li>
+        </ul>
+      )}
       {askedWith && askedWith.length > 0 && (
         <ul className="flex max-w-[min(78%,640px)] flex-wrap items-center justify-end gap-1.5" aria-label="Documents this was asked with">
           <li className="text-2xs leading-4 text-ink-50" aria-hidden>
@@ -46,7 +57,7 @@ export function UserMessage({ message, highlighted, askedWith }: { message: Mess
   )
 }
 
-export function AssistantMessage({ message, modelName, project, isLast, generating, onRegenerate, onContinueLocally, onAskAgainWith, highlighted, phase, askedFiles }: { /** Files in a conversation (F8): the files of the question this answers. */ askedFiles?: MessageFile[]; message: Message; modelName: string; project: Project; isLast: boolean; generating: boolean; onRegenerate: () => void; onContinueLocally: () => void; /** Ask the last question again with these documents only (a source removed). */ onAskAgainWith?: (docIds: string[]) => void; highlighted?: boolean; phase?: 'loading_engine' | 'preparing' | 'streaming' | null }) {
+export function AssistantMessage({ message, modelName, project, isLast, generating, onRegenerate, onContinueLocally, onAskAgainWith, highlighted, phase, askedFiles, latestCard = true }: { /** Documents as output: this card is the newest for its document (an older one folds). */ latestCard?: boolean; /** Files in a conversation (F8): the files of the question this answers. */ askedFiles?: MessageFile[]; message: Message; modelName: string; project: Project; isLast: boolean; generating: boolean; onRegenerate: () => void; onContinueLocally: () => void; /** Ask the last question again with these documents only (a source removed). */ onAskAgainWith?: (docIds: string[]) => void; highlighted?: boolean; phase?: 'loading_engine' | 'preparing' | 'streaming' | null }) {
   const { copied, copy } = useCopy()
   const navigate = useNavigate()
   const [showPrevious, setShowPrevious] = useState(false)
@@ -59,6 +70,8 @@ export function AssistantMessage({ message, modelName, project, isLast, generati
   const earlier = [...(message.previous_versions ?? [])].reverse().find((v) => v.trim().length > 0)
   // Only a finished answer can be saved: stopped and failed answers are left out (v1.1).
   const canSave = message.status === 'complete' && !empty
+  // Documents as output (F6): the answer is a document's card, not text.
+  const isDocument = !!message.document_id || !!message.document_deleted
 
   return (
     <div className={cn('group relative pt-2 pb-1', highlighted && 'rounded-lg ring-2 ring-green/40 ring-offset-4')} id={`m-${message.id}`}>
@@ -129,7 +142,9 @@ export function AssistantMessage({ message, modelName, project, isLast, generati
       {streaming && <KnowledgeProgress message={message} />}
 
       {/* While waiting, one line the height of a line of text holds the place, so the first words arrive without a jump. */}
-      {reading || startingUp ? (
+      {isDocument ? (
+        <DocumentMessage message={message} latest={latestCard} />
+      ) : reading || startingUp ? (
         <WaitingLine label={startingUp ? 'Starting up' : 'Reading the conversation so far'} detail={startingUp ? 'Getting the AI model ready. This happens once after AIOS opens.' : 'Long conversations take a moment before the first word.'} />
       ) : empty && streaming ? (
         <WaitingLine label="Working on an answer" />
@@ -154,8 +169,8 @@ export function AssistantMessage({ message, modelName, project, isLast, generati
       )}
 
       {/* The row keeps its height while the answer is written, so nothing shifts when the actions arrive. */}
-      <div className="mt-1.5 flex h-7 items-center gap-0.5">
-        {finished &&
+      <div className={cn('mt-1.5 flex h-7 items-center gap-0.5', isDocument && 'hidden')}>
+        {finished && !isDocument &&
           (isLast ? (
             // The latest answer shows its actions in words; a first-time user should not have to find them by hovering.
             <div className="-ml-2 flex animate-fade items-center gap-0.5">
@@ -165,6 +180,8 @@ export function AssistantMessage({ message, modelName, project, isLast, generati
                 </Button>
               )}
               {canSave && <SaveAnswerButton message={message} />}
+              {/* Save as (F1): a file from the answer as shown, no AI. Hidden while writing. */}
+              {canSave && <SaveAsMenu message={message} />}
               <Tooltip content="Ask the same question again. The earlier answer is kept.">
                 <Button size="sm" variant="ghost" leading={<RefreshCw className="size-3.5" />} onClick={onRegenerate} disabled={generating}>
                   Ask again
@@ -179,6 +196,7 @@ export function AssistantMessage({ message, modelName, project, isLast, generati
                 </IconButton>
               </Tooltip>
               {canSave && <SaveAnswerButton message={message} compact />}
+              {canSave && <SaveAsMenu message={message} compact />}
             </div>
           ))}
         {finished && message.provider === 'resource' && message.prompt_tokens + message.completion_tokens > 0 ? (

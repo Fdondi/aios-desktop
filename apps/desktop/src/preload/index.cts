@@ -5,11 +5,17 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AiosBridge } from "@aios/bridge-contract";
 
+// The platform id, given by main as a launch argument (window.ts). Main chooses it; the sandboxed
+// preload only passes it on. A literal here: the preload bundles nothing at run time.
+const PLATFORM_ARG = "--aios-platform=";
+const platformId = process.argv.find((a) => a.startsWith(PLATFORM_ARG))?.slice(PLATFORM_ARG.length);
+
 // Results are validated with zod in main before they arrive here.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const invoke = (method: string, ...args: unknown[]): Promise<any> => ipcRenderer.invoke("aios:invoke", method, ...args);
 
 const bridge: AiosBridge = {
+  ...(platformId ? { platform: platformId } : {}),
   system: {
     health: () => invoke("system.health"),
     status: () => invoke("system.status"),
@@ -175,6 +181,26 @@ const bridge: AiosBridge = {
     },
     remove: (conversationId, fileId) => invoke("attachments.remove", conversationId, fileId),
     keep: (conversationId, fileId) => invoke("attachments.keep", conversationId, fileId),
+  },
+  documents: {
+    list: (conversationId) => invoke("documents.list", conversationId),
+    forProject: (projectId) => invoke("documents.forProject", projectId),
+    get: (id) => invoke("documents.get", id),
+    content: (id, version) => invoke("documents.content", id, version),
+    progress: (id) => invoke("documents.progress", id),
+    intent: (conversationId, text) => invoke("documents.intent", conversationId, text),
+    plan: (conversationId, input) => invoke("documents.plan", conversationId, input),
+    estimate: (conversationId, kind, sections) => invoke("documents.estimate", conversationId, kind, sections),
+    updatePlan: (id, plan) => invoke("documents.updatePlan", id, plan),
+    write: (id, allowed, sendOnce) => invoke("documents.write", id, allowed, sendOnce),
+    change: (id, text, allowed, sendOnce) => invoke("documents.change", id, text, allowed, sendOnce),
+    stop: (id) => invoke("documents.stop", id),
+    remove: (id) => invoke("documents.remove", id),
+    saveTarget: (id) => invoke("documents.saveTarget", id),
+    answerSaveTarget: (messageId) => invoke("documents.answerSaveTarget", messageId),
+    saveCopy: (id, input) => invoke("documents.saveCopy", id, input),
+    saveAnswer: (messageId, input) => invoke("documents.saveAnswer", messageId, input),
+    showInFolder: (path) => invoke("documents.showInFolder", path),
   },
   evidence: {
     list: (projectId) => invoke("evidence.list", projectId),

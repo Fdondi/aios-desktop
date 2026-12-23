@@ -110,7 +110,11 @@ def _usage(event: dict[str, object]) -> tuple[int, int] | None:
     return None
 
 
-def _body(messages: list[dict[str, str]], max_tokens: int | None) -> dict[str, object]:
+def _body(
+    messages: list[dict[str, str]],
+    max_tokens: int | None,
+    json_schema: dict[str, object] | None = None,
+) -> dict[str, object]:
     body: dict[str, object] = {
         "messages": messages,
         "stream": True,
@@ -119,6 +123,12 @@ def _body(messages: list[dict[str, str]], max_tokens: int | None) -> dict[str, o
     }
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
+    if json_schema is not None:
+        # llama-server holds the reply to the schema (Documents as output B9: the plan).
+        body["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "reply", "schema": json_schema},
+        }
     return body
 
 
@@ -158,16 +168,24 @@ def _owned(client: httpx.Client, out: Streamed) -> httpx.Client:
 
 
 def stream_chat(
-    engine: Engine, messages: list[dict[str, str]], max_tokens: int | None = None
+    engine: Engine,
+    messages: list[dict[str, str]],
+    max_tokens: int | None = None,
+    json_schema: dict[str, object] | None = None,
 ) -> Streamed:
-    """Answer text in chunks. Closing the iterator closes the request, so the engine stops."""
+    """Answer text in chunks. Closing the iterator closes the request, so the engine stops.
+    ``json_schema``: the reply is held to it (a plan, Documents as output B9)."""
     out = Streamed()
-    out._chunks = _chunks(engine, messages, max_tokens, out)
+    out._chunks = _chunks(engine, messages, max_tokens, out, json_schema)
     return out
 
 
 def _chunks(
-    engine: Engine, messages: list[dict[str, str]], max_tokens: int | None, out: Streamed
+    engine: Engine,
+    messages: list[dict[str, str]],
+    max_tokens: int | None,
+    out: Streamed,
+    json_schema: dict[str, object] | None = None,
 ) -> Iterator[str]:
     think = ThinkFilter()
     with (
@@ -175,7 +193,7 @@ def _chunks(
         _owned(client, out).stream(
             "POST",
             f"{engine.base_url}/v1/chat/completions",
-            json=_body(messages, max_tokens),
+            json=_body(messages, max_tokens, json_schema),
             headers={"Authorization": f"Bearer {engine.key}"},
         ) as resp,
     ):

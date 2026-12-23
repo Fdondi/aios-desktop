@@ -33,10 +33,41 @@ FIXED_FLAGS = (
     "--no-slots",
     "--no-ui-mcp-proxy",
 )
-# Local Model Catalogue v3 sizes every model for a fixed 16k-token context with a q8_0 cache
-# ("Start llama-server with a fixed context and a q8_0 cache, because the sizes assume both").
+# Local Model Catalogue v3 sizes every model for a fixed 16k-token context. The cache type is per
+# build (measured at b12111): on the processor a q8_0 cache is unpacked for every token read,
+# so reading a long conversation is about 2.7 times slower than with f16 (Light on 4 cores: 8.7
+# against 24.7 tokens a second with 12k tokens in the conversation). On a graphics card the
+# type makes no difference to speed and q8_0 takes about half the memory. ``fit.py`` counts
+# the bigger f16 cache for a model that runs on the processor.
 CONTEXT_TOKENS = 16384
-SIZE_FLAGS = ("-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on")
+CACHE_TYPE = {"cpu": "f16", "vulkan": "q8_0"}
+# Set here rather than left to llama.cpp's defaults (measured at b12111: 4 slots and an 8 GiB
+# saved-prompt cache). AIOS writes one answer at a time, so one slot holds the conversation. A
+# title or summary in between saves the conversation to the prompt cache in memory, and the next
+# message takes it back from there instead of reading it again. 1 GiB holds a full 16k
+# conversation of every model that runs fast enough on the processor (Light: 672 MiB at f16)
+# and of the largest catalogue model on a card (544 MiB at q8_0); 8 GiB could take the memory
+# of an 8 GB computer.
+PROMPT_CACHE_MIB = 1024
+# Tokens the GPU build reads in one step (``-b``/``-ub``). Bigger steps read a model that is
+# partly in system memory much faster (Sage on an 8 GB card: 235 tokens a second at 512, 823 at
+# 4096) but take more card memory, which can push a model off the card. ``fit.step_size`` picks
+# 512, 2048 or 4096 per model and computer. The CPU build gains nothing from them and keeps the
+# default.
+DEFAULT_STEP = 512
+
+
+def size_flags(build: str, step: int = DEFAULT_STEP) -> tuple[str, ...]:
+    """IPC-31 sizing flags for ``build`` (cpu | vulkan) and the GPU build's step size."""
+    cache = CACHE_TYPE.get(build, "q8_0")
+    steps = ("-b", str(step), "-ub", str(step)) if build != "cpu" else ()
+    return (
+        "-ctk", cache, "-ctv", cache, "-fa", "on",
+        "-np", "1", "--cache-ram", str(PROMPT_CACHE_MIB),
+        *steps,
+    )  # fmt: skip
+
+
 START_TIMEOUT_S = 180.0  # loading a 2.5 GB model from a slow disk
 PROBE_TIMEOUT_S = 30.0
 
@@ -81,26 +112,29 @@ def probe_devices(engine_dir: Path, temp_dir: Path) -> list[Device]:
         return []
     temp_dir.mkdir(parents=True, exist_ok=True)
     try:
-        out = subprocess.run(  # noqa: S603 - fixed executable and arguments
+        proc = platforms.current().start_child(
             # --verbose: the engine prints whether each device is built-in graphics ("uma")
             # only at debug level (b12111); without it every device looks unknown. It must come
             # first: the engine lists the devices and exits as soon as it reads --list-devices.
             [str(exe), "--verbose", "--list-devices"],
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             env=minimal_env(engine_dir, temp_dir),
             cwd=temp_dir,
-            timeout=PROBE_TIMEOUT_S,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         return []
-    if out.returncode != 0:
+    try:
+        stdout, stderr = proc.communicate(timeout=PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
         return []
-    return parse_devices(
-        out.stdout.decode("utf-8", "replace"), out.stderr.decode("utf-8", "replace")
-    )
+    if proc.returncode != 0:
+        return []
+    return parse_devices(stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace"))
 
 
 def list_gpus(engine_dir: Path, temp_dir: Path) -> list[str]:
@@ -177,10 +211,16 @@ def _health(port: int) -> int | None:
 
 
 def start(
-    engine_dir: Path, model: Path, temp_dir: Path, job: ChildJob, build: str = "cpu"
+    engine_dir: Path,
+    model: Path,
+    temp_dir: Path,
+    job: ChildJob,
+    build: str = "cpu",
+    step: int = DEFAULT_STEP,
 ) -> Engine:
     """Start the engine and wait until it answers. ``-ngl`` is left at llama.cpp's default
-    (``auto`` with ``--fit on``): on a GPU build it offloads as many layers as fit in VRAM."""
+    (``auto`` with ``--fit on``): on a GPU build it offloads as many layers as fit in VRAM.
+    ``step``: tokens read in one step on the GPU build (``fit.step_size``)."""
     exe = engine_dir / EXE
     if not exe.is_file():
         raise EngineError("engine_missing")
@@ -189,7 +229,7 @@ def start(
     for attempt in range(3):
         port = _free_port()
         began = time.monotonic()
-        proc = subprocess.Popen(  # noqa: S603 - fixed executable and arguments
+        proc = platforms.current().start_child(
             [
                 str(exe),
                 "-m",
@@ -198,7 +238,7 @@ def start(
                 str(port),
                 "-c",
                 str(CONTEXT_TOKENS),
-                *SIZE_FLAGS,
+                *size_flags(build, step),
                 *FIXED_FLAGS,
             ],
             stdin=subprocess.PIPE,
@@ -223,6 +263,7 @@ def start(
                     "engine_started",
                     port=port,
                     component=build,
+                    count=step if build != "cpu" else None,  # the step size, for support
                     duration_ms=round((time.monotonic() - began) * 1000),
                 )
                 return engine

@@ -16,11 +16,11 @@ const calloutTones: Record<CalloutTone, { box: string; icon: React.ReactNode }> 
   neutral: { box: 'border-line bg-paper text-ink', icon: <Info className="text-ink-50" /> },
 }
 
-export function Callout({ tone = 'info', title, children, className, action, compact }: { tone?: CalloutTone; title?: React.ReactNode; children?: React.ReactNode; className?: string; action?: React.ReactNode; compact?: boolean }) {
+export function Callout({ tone = 'info', title, children, className, action, compact, icon }: { tone?: CalloutTone; /** In place of the tone's own icon. */ icon?: React.ReactNode; title?: React.ReactNode; children?: React.ReactNode; className?: string; action?: React.ReactNode; compact?: boolean }) {
   const t = calloutTones[tone]
   return (
     <div role={tone === 'deny' ? 'alert' : 'status'} className={cn('flex gap-3 rounded-lg border', compact ? 'px-3 py-2.5' : 'px-3.5 py-3', t.box, className)}>
-      <span className="mt-0.5 shrink-0 [&>svg]:size-4">{t.icon}</span>
+      <span className="mt-0.5 shrink-0 [&>svg]:size-4">{icon ?? t.icon}</span>
       <div className="min-w-0 flex-1 text-sm leading-5">
         {title && <div className="font-medium text-ink">{title}</div>}
         {children && <div className={cn('text-ink-soft', title && 'mt-0.5')}>{children}</div>}

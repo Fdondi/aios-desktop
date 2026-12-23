@@ -11,6 +11,7 @@ import { starterIcon } from './Starters'
 import { StatusDot } from '@/components/ui/chips'
 import { ConfirmDialog, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from '@/components/ui/overlays'
 import { RenameDialog } from '@/features/projects/ProjectDialogs'
+import { useDocuments } from '@/features/documents/store'
 
 export function ConversationList({ project, activeId, full }: { project: Project; activeId?: string; full?: boolean }) {
   const conversations = useStoreShallow((s) => s.conversations.filter((c) => c.project_id === project.id))
@@ -142,6 +143,7 @@ function ConversationRow({ conversation: c, active, projectId }: { conversation:
   const navigate = useNavigate()
   const [rename, setRename] = useState(false)
   const [del, setDel] = useState(false)
+  const documents = useDocuments((s) => s.byConversation[c.id]?.length ?? 0)
   const generating = useStore((s) => s.generation?.conversation_id === c.id)
   // Titles made before short titles were cut at 48 characters with a final "…", kept in the
   // stored title: shown without it (the row fades a long title out; asked for on 10 December 2026).
@@ -187,7 +189,17 @@ function ConversationRow({ conversation: c, active, projectId }: { conversation:
               <MenuItem icon={<Archive />} onSelect={() => api.conversations.archive(c.id, true)}>Archive</MenuItem>
             )}
             <MenuSeparator />
-            <MenuItem icon={<Trash2 />} destructive onSelect={() => setDel(true)}>Delete</MenuItem>
+            <MenuItem
+              icon={<Trash2 />}
+              destructive
+              onSelect={() => {
+                // Its documents go with it (F14): the dialog says how many.
+                void useDocuments.getState().load(c.id)
+                setDel(true)
+              }}
+            >
+              Delete
+            </MenuItem>
           </MenuContent>
         </Menu>
       </div>
@@ -196,7 +208,15 @@ function ConversationRow({ conversation: c, active, projectId }: { conversation:
         open={del}
         onOpenChange={setDel}
         title={`Delete "${c.title}"?`}
-        description="This removes the conversation from this computer. It cannot be undone. Activity keeps a note that it was deleted, never what it said."
+        description={
+          documents > 0 ? (
+            <>
+              This removes the conversation from this computer, <span className="font-medium text-ink">with its {documents === 1 ? 'document and its versions' : `${documents} documents and their versions`}</span>. It cannot be undone. Copies you saved elsewhere are not touched. Activity keeps a note that it was deleted, never what it said.
+            </>
+          ) : (
+            'This removes the conversation from this computer. It cannot be undone. Activity keeps a note that it was deleted, never what it said.'
+          )
+        }
         confirmLabel="Delete conversation"
         confirmVariant="destructive"
         onConfirm={() => {

@@ -23,6 +23,8 @@ from typing import Any
 from sqlalchemy import select
 
 from aios_backend.apps.chat.answers import ModelInfo
+from aios_backend.apps.models import catalogue, fit, hardware
+from aios_backend.apps.models import repository as models_repo
 from aios_backend.apps.models.engine import (
     BenchmarkRun,
     EngineBusy,
@@ -35,7 +37,7 @@ from aios_backend.components import Components, ComponentState
 from aios_backend.engine import EngineBusy as ManagerBusy
 from aios_backend.engine import EngineManager, NoModel
 from aios_backend.engine import client as engine_client
-from aios_backend.engine.launcher import CONTEXT_TOKENS, EngineError
+from aios_backend.engine.launcher import CONTEXT_TOKENS, DEFAULT_STEP, EngineError
 from aios_backend.prompting import with_system_prompt
 from db.base import utcnow
 from db.lookups import default_model_id
@@ -107,6 +109,24 @@ class LocalModels:
         model = self._installed(None)
         return model.path if model else None
 
+    def step_size(self, path: Path) -> int:
+        """For the process manager: tokens the GPU build reads in one step for the model file at
+        ``path``, from the catalogue and the last hardware reading (``fit.step_size``). The
+        default step for a model outside the catalogue, before the first reading, or on any
+        error: the engine must start anyway."""
+        try:
+            with self._db.session() as session:
+                row = session.scalars(
+                    select(InstalledModel).where(InstalledModel.file_path == str(path))
+                ).first()
+                entry = catalogue.find(row.id) if row is not None else None
+                profile = models_repo.hardware(session)
+                if entry is None or profile is None:
+                    return DEFAULT_STEP
+                return fit.step_size(entry, hardware.machine(profile))
+        except Exception:
+            return DEFAULT_STEP
+
     # ---- AnswerSource ---------------------------------------------------------------------
 
     def model(self, provider: str, model_id: str | None) -> ModelInfo | None:
@@ -127,10 +147,17 @@ class LocalModels:
         return with_system_prompt(SYSTEM_PROMPT, messages)
 
     def answer(
-        self, provider: str, model_id: str, messages: list[dict[str, str]]
+        self,
+        provider: str,
+        model_id: str,
+        messages: list[dict[str, str]],
+        json_schema: dict[str, object] | None = None,
     ) -> engine_client.Streamed:
+        """``json_schema``: llama-server holds the reply to it (Documents as output B9)."""
         out = engine_client.Streamed()
-        out._chunks = self._answer(provider, model_id, self.prepare(provider, messages), out)
+        out._chunks = self._answer(
+            provider, model_id, self.prepare(provider, messages), out, json_schema
+        )
         return out
 
     def _answer(
@@ -139,6 +166,7 @@ class LocalModels:
         model_id: str,
         messages: list[dict[str, str]],
         out: engine_client.Streamed,
+        json_schema: dict[str, object] | None = None,
     ) -> Iterator[str]:
         model = self._installed(model_id)
         if provider != "local" or model is None:
@@ -150,7 +178,7 @@ class LocalModels:
             try:
                 if out.aborted:  # Stop pressed while the engine was being made ready
                     raise engine_client.EngineAnswerError("stopped")
-                stream = engine_client.stream_chat(engine, messages)
+                stream = engine_client.stream_chat(engine, messages, json_schema=json_schema)
                 out._inner = stream  # Stop reaches the engine request (``Streamed.abort``)
                 if out.aborted:
                     stream.abort()

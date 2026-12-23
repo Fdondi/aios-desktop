@@ -8,7 +8,7 @@
  * only come back with the answer (``sendOnce``). If the check cannot be made, nothing is asked
  * and nothing is sent ("failed").
  */
-import type { MaskPreview } from '@aios/bridge-contract'
+import type { DocumentEstimate, DocumentKind, MaskPreview } from '@aios/bridge-contract'
 import { errorCode } from '@aios/bridge-contract'
 import { bridge } from '@/bridge'
 import { useStore } from './store'
@@ -27,6 +27,15 @@ export interface AllowOnceQuestion {
   preview: MaskPreview | null
   sendOnce: string[]
   view: 'ask' | 'review'
+  /** Documents as output (R4): a document is several requests, asked for together. */
+  document?: DocumentAsk | null
+}
+
+export interface DocumentAsk {
+  kind: DocumentKind
+  estimate: DocumentEstimate | null
+  /** The plan's sections; null before there is a plan (the range is shown). */
+  sections: number | null
 }
 
 let pending: ((answer: AllowOnceAnswer) => void) | null = null
@@ -45,13 +54,13 @@ export async function maskPreview(conversationId: string, again: boolean, text: 
 }
 
 /** Ask the person; resolves with "Allow once" or "Stay on this computer", or "failed". */
-export async function askAllowOnce(conversationId: string, again = false, text: string | null = null, review = false): Promise<AllowOnceAnswer | 'failed'> {
+export async function askAllowOnce(conversationId: string, again = false, text: string | null = null, review = false, document: DocumentAsk | null = null): Promise<AllowOnceAnswer | 'failed'> {
   pending?.({ allowed: false, sendOnce: [] }) // an older question that was never answered counts as no
   pending = null
   const preview = await maskPreview(conversationId, again, text)
   if (preview === 'failed') return 'failed'
   const shown = preview?.applies ? preview : null
-  useStore.setState({ allowOnce: { conversation_id: conversationId, again, text, preview: shown, sendOnce: [], view: review && shown ? 'review' : 'ask' } })
+  useStore.setState({ allowOnce: { conversation_id: conversationId, again, text, preview: shown, sendOnce: [], view: review && shown ? 'review' : 'ask', document } })
   return new Promise((resolve) => {
     pending = resolve
   })
