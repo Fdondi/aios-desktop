@@ -715,6 +715,51 @@
         "title": "CatalogueOut",
         "type": "object"
       },
+      "ChangedOut": {
+        "description": "What a version changed (F10, F11): one section written again, one added or removed, or the\nwhole document.",
+        "properties": {
+          "op": {
+            "enum": [
+              "change",
+              "add",
+              "remove",
+              "all"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ChangedSectionOut"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "ChangedOut",
+        "type": "object"
+      },
+      "ChangedSectionOut": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title"
+        ],
+        "title": "ChangedSectionOut",
+        "type": "object"
+      },
       "ChatFileOut": {
         "properties": {
           "added_at": {
@@ -1595,6 +1640,912 @@
         "title": "DocTextOut",
         "type": "object"
       },
+      "DocumentChangeIn": {
+        "description": "A change by asking (F10): \"Make section 2 shorter\".",
+        "properties": {
+          "allowed": {
+            "default": false,
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "send_once": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Send Once"
+          },
+          "text": {
+            "maxLength": 200000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "DocumentChangeIn",
+        "type": "object"
+      },
+      "DocumentContentOut": {
+        "description": "One version of a document, for the document view (F7).",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "document",
+              "presentation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "left_out": {
+            "$ref": "#/components/schemas/LeftOutOut"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "plan": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItemOut"
+            },
+            "title": "Plan",
+            "type": "array"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SectionOut"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/SheetOut"
+            },
+            "title": "Sheets",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "default": "done",
+            "enum": [
+              "plan",
+              "writing",
+              "stopped",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "number",
+          "title",
+          "kind",
+          "language",
+          "sections",
+          "sources",
+          "left_out"
+        ],
+        "title": "DocumentContentOut",
+        "type": "object"
+      },
+      "DocumentEstimateIn": {
+        "properties": {
+          "kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "presentation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "sections": {
+            "anyOf": [
+              {
+                "maximum": 40.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sections"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 200000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "title": "DocumentEstimateIn",
+        "type": "object"
+      },
+      "DocumentEstimateOut": {
+        "description": "What Allow once shows for a document (R4): how many requests and their estimated cost\ntogether. ``cost`` is None without a list price.",
+        "properties": {
+          "cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
+          "cost_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost High"
+          },
+          "cost_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Low"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "sections_high": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sections High"
+          },
+          "sections_low": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sections Low"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requests",
+          "tokens_in",
+          "tokens_out",
+          "cost"
+        ],
+        "title": "DocumentEstimateOut",
+        "type": "object"
+      },
+      "DocumentIntentIn": {
+        "properties": {
+          "text": {
+            "maxLength": 200000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "DocumentIntentIn",
+        "type": "object"
+      },
+      "DocumentIntentOut": {
+        "description": "What the word rule found in a message (B7): a request for a document (\"create\"), a change\nto one in this conversation (\"change\", F10, C17), or nothing (an ordinary message).",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "create",
+                  "change"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "file_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "docx",
+                  "pdf",
+                  "xlsx",
+                  "pptx"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Type"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "document",
+                  "presentation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "DocumentIntentOut",
+        "type": "object"
+      },
+      "DocumentOut": {
+        "description": "The document card (F6): name, type, length and version, with the versions it keeps.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience"
+          },
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "conversation_title": {
+            "title": "Conversation Title",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "file_type": {
+            "enum": [
+              "docx",
+              "pdf",
+              "xlsx",
+              "pptx"
+            ],
+            "title": "File Type",
+            "type": "string"
+          },
+          "from_document": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FromDocumentOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "from_knowledge": {
+            "default": false,
+            "title": "From Knowledge",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "document",
+              "presentation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "left_out": {
+            "$ref": "#/components/schemas/LeftOutOut"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "plan": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItemOut"
+            },
+            "title": "Plan",
+            "type": "array"
+          },
+          "plan_details_hidden": {
+            "default": 0,
+            "title": "Plan Details Hidden",
+            "type": "integer"
+          },
+          "plan_library_documents": {
+            "default": 0,
+            "title": "Plan Library Documents",
+            "type": "integer"
+          },
+          "plan_library_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Plan Library Names",
+            "type": "array"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "sections": {
+            "title": "Sections",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "plan",
+              "writing",
+              "stopped",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/VersionOut"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "workbook": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkbookOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "written": {
+            "title": "Written",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "conversation_id",
+          "conversation_title",
+          "message_id",
+          "kind",
+          "file_type",
+          "title",
+          "status",
+          "version",
+          "sections",
+          "written",
+          "pages",
+          "plan",
+          "left_out",
+          "versions",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DocumentOut",
+        "type": "object"
+      },
+      "DocumentPlanIn": {
+        "description": "Ask for a document (F2, F3): the request, and with Create a document the kind and file\ntype picked first. The same choices as a message: Allow once, what to send as it is, the\nlibrary documents and the files of the conversation. ``local``: write it on this computer\n(C15, from My secure knowledge).",
+        "properties": {
+          "allowed": {
+            "default": false,
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "asked_for": {
+            "anyOf": [
+              {
+                "enum": [
+                  "document",
+                  "workbook",
+                  "presentation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked For"
+          },
+          "attachment_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachment Ids"
+          },
+          "file_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "docx",
+                  "pdf",
+                  "xlsx",
+                  "pptx"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Type"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "document",
+                  "presentation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "knowledge_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Ids"
+          },
+          "knowledge_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "chosen",
+                  "off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Mode"
+          },
+          "local": {
+            "default": false,
+            "title": "Local",
+            "type": "boolean"
+          },
+          "send_once": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Send Once"
+          },
+          "text": {
+            "maxLength": 200000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "DocumentPlanIn",
+        "type": "object"
+      },
+      "DocumentPlanOut": {
+        "description": "The plan (F4), or ``wanted`` false when the model says no file is wanted (B9): then the\nmessage is answered as usual. ``short``: up to one page, written at once without a plan.",
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "short": {
+            "default": false,
+            "title": "Short",
+            "type": "boolean"
+          },
+          "wanted": {
+            "title": "Wanted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "wanted"
+        ],
+        "title": "DocumentPlanOut",
+        "type": "object"
+      },
+      "DocumentPlanUpdateIn": {
+        "description": "The plan as the person changed it (F4): renamed, reordered, added to or cut.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItemIn"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "items"
+        ],
+        "title": "DocumentPlanUpdateIn",
+        "type": "object"
+      },
+      "DocumentProgressOut": {
+        "description": "While a document is written or changed (F5): which part, of how many, and the text of\nthat part so far (memory only, with the details put back). ``phase`` is the model's: waiting\nwhile another answer is written, preparing, streaming.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "changing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "preparing",
+                  "streaming"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "status": {
+            "enum": [
+              "plan",
+              "writing",
+              "stopped",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "status",
+          "active",
+          "phase"
+        ],
+        "title": "DocumentProgressOut",
+        "type": "object"
+      },
+      "DocumentSourceOut": {
+        "properties": {
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "DocumentSourceOut",
+        "type": "object"
+      },
+      "DocumentWriteIn": {
+        "properties": {
+          "allowed": {
+            "default": false,
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "send_once": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Send Once"
+          }
+        },
+        "title": "DocumentWriteIn",
+        "type": "object"
+      },
       "DownloadStart": {
         "properties": {
           "entry_id": {
@@ -2415,6 +3366,25 @@
         "title": "FallbackOut",
         "type": "object"
       },
+      "FigureOut": {
+        "description": "A figure not found in the material it was written from (R14), and the section it is in.\nIt says where the figure is, never that it is wrong.",
+        "properties": {
+          "figure": {
+            "title": "Figure",
+            "type": "string"
+          },
+          "section": {
+            "default": "",
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "figure"
+        ],
+        "title": "FigureOut",
+        "type": "object"
+      },
       "FileBurstOut": {
         "description": "What a folder_burst finding is about: the busiest stretch of one program's file changes\nin the watched folders. Counts and folders only, never a file's name (R11).",
         "properties": {
@@ -2644,6 +3614,30 @@
           "files"
         ],
         "title": "FolderPreviewOut",
+        "type": "object"
+      },
+      "FromDocumentOut": {
+        "description": "An earlier document of the conversation it was written from (\"from the report\").",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "version"
+        ],
+        "title": "FromDocumentOut",
         "type": "object"
       },
       "GenerationOut": {
@@ -3395,6 +4389,62 @@
           "language"
         ],
         "title": "LanguageIn",
+        "type": "object"
+      },
+      "LeftOutOut": {
+        "description": "What the second line of the card says (F13, R14): what the text was written from and what\nwas left out.",
+        "properties": {
+          "details_hidden": {
+            "default": 0,
+            "title": "Details Hidden",
+            "type": "integer"
+          },
+          "figures_as_text": {
+            "default": 0,
+            "title": "Figures As Text",
+            "type": "integer"
+          },
+          "figures_as_text_examples": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Figures As Text Examples",
+            "type": "array"
+          },
+          "figures_not_found": {
+            "items": {
+              "$ref": "#/components/schemas/FigureOut"
+            },
+            "title": "Figures Not Found",
+            "type": "array"
+          },
+          "library_documents": {
+            "default": 0,
+            "title": "Library Documents",
+            "type": "integer"
+          },
+          "library_read_in_full": {
+            "default": false,
+            "title": "Library Read In Full",
+            "type": "boolean"
+          },
+          "pictures": {
+            "default": 0,
+            "title": "Pictures",
+            "type": "integer"
+          },
+          "tables_too_wide": {
+            "default": 0,
+            "title": "Tables Too Wide",
+            "type": "integer"
+          },
+          "web_pages": {
+            "default": 0,
+            "title": "Web Pages",
+            "type": "integer"
+          }
+        },
+        "title": "LeftOutOut",
         "type": "object"
       },
       "LibraryProgressOut": {
@@ -4900,6 +5950,22 @@
       },
       "MessageOut": {
         "properties": {
+          "asked_for": {
+            "anyOf": [
+              {
+                "enum": [
+                  "document",
+                  "workbook",
+                  "presentation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked For"
+          },
           "classification_effective": {
             "enum": [
               "restricted",
@@ -4956,6 +6022,33 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "document_deleted": {
+            "default": false,
+            "title": "Document Deleted",
+            "type": "boolean"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "document_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Version"
           },
           "evidence_pending": {
             "title": "Evidence Pending",
@@ -5738,6 +6831,45 @@
           "program_path"
         ],
         "title": "PatternOut",
+        "type": "object"
+      },
+      "PlanItemIn": {
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "PlanItemIn",
+        "type": "object"
+      },
+      "PlanItemOut": {
+        "properties": {
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "PlanItemOut",
         "type": "object"
       },
       "PriceListOut": {
@@ -6918,6 +8050,109 @@
         "title": "RunningOut",
         "type": "object"
       },
+      "SaveCopyIn": {
+        "description": "Save a copy (F8, B14). ``path`` is what the person picked in the system's save window;\nElectron main shows the window and passes it, never the window. ``pdf`` is the printed\ndocument view (B5), base64, for a PDF. ``chart_pictures`` are the charts the window drew\n(B13), base64 PNG, in the order of the charts, for Word. ``confirmed``: the person confirmed\nsaving from a Restricted project (C19).",
+        "properties": {
+          "chart_pictures": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxItems": 40,
+            "title": "Chart Pictures",
+            "type": "array"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "file_type": {
+            "enum": [
+              "docx",
+              "pdf",
+              "xlsx",
+              "pptx"
+            ],
+            "title": "File Type",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "pdf": {
+            "anyOf": [
+              {
+                "maxLength": 69905074,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "path",
+          "file_type"
+        ],
+        "title": "SaveCopyIn",
+        "type": "object"
+      },
+      "SaveTargetOut": {
+        "description": "What the save window offers (B14, C1): the title cleaned for a file name.",
+        "properties": {
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "file_types": {
+            "items": {
+              "enum": [
+                "docx",
+                "pdf",
+                "xlsx",
+                "pptx"
+              ],
+              "type": "string"
+            },
+            "title": "File Types",
+            "type": "array"
+          },
+          "restricted": {
+            "title": "Restricted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_name",
+          "file_types",
+          "restricted"
+        ],
+        "title": "SaveTargetOut",
+        "type": "object"
+      },
       "SavedAnswerOut": {
         "description": "An answer of the conversation, with its question: kept in full when ticked (F16).",
         "properties": {
@@ -7293,6 +8528,50 @@
           "kind"
         ],
         "title": "SavedOriginOut",
+        "type": "object"
+      },
+      "SavedOut": {
+        "description": "Said when it leaves (F9): where the copy is; from now on it is outside AIOS.",
+        "properties": {
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "file_type": {
+            "enum": [
+              "docx",
+              "pdf",
+              "xlsx",
+              "pptx"
+            ],
+            "title": "File Type",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "left_out": {
+            "$ref": "#/components/schemas/LeftOutOut"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "folder",
+          "file_name",
+          "size_bytes",
+          "file_type",
+          "left_out"
+        ],
+        "title": "SavedOut",
         "type": "object"
       },
       "SavedPatchIn": {
@@ -7831,6 +9110,24 @@
         "title": "SearchServiceOut",
         "type": "object"
       },
+      "SectionOut": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text"
+        ],
+        "title": "SectionOut",
+        "type": "object"
+      },
       "SendIn": {
         "properties": {
           "allowed": {
@@ -8334,6 +9631,61 @@
           "file_access"
         ],
         "title": "ShareOut",
+        "type": "object"
+      },
+      "SheetCellOut": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "header",
+              "number",
+              "percent",
+              "text",
+              "kept"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "kind"
+        ],
+        "title": "SheetCellOut",
+        "type": "object"
+      },
+      "SheetOut": {
+        "description": "A sheet of a workbook as the view shows it (F7), the same as in the file.",
+        "properties": {
+          "chart": {
+            "default": false,
+            "title": "Chart",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/SheetCellOut"
+              },
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "rows"
+        ],
+        "title": "SheetOut",
         "type": "object"
       },
       "SkillEntryOut": {
@@ -9189,6 +10541,35 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VersionOut": {
+        "properties": {
+          "changed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangedOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "created_at"
+        ],
+        "title": "VersionOut",
+        "type": "object"
+      },
       "VoiceSessionOut": {
         "properties": {
           "session_id": {
@@ -9319,6 +10700,30 @@
           "url"
         ],
         "title": "WebSourceOut",
+        "type": "object"
+      },
+      "WorkbookOut": {
+        "description": "An Excel workbook's shape for the card (F6): its tables, their rows and the sheets.",
+        "properties": {
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "sheets": {
+            "title": "Sheets",
+            "type": "integer"
+          },
+          "tables": {
+            "title": "Tables",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tables",
+          "rows",
+          "sheets"
+        ],
+        "title": "WorkbookOut",
         "type": "object"
       },
       "WorkspaceCreate": {
@@ -10089,6 +11494,208 @@
           }
         },
         "summary": "Move to Local and continue an interrupted answer or send the pending message",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/conversations/{conversation_id}/documents": {
+      "get": {
+        "operationId": "list_documents_conversations__conversation_id__documents_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DocumentOut"
+                  },
+                  "title": "Response List Documents Conversations  Conversation Id  Documents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The documents of a conversation",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/conversations/{conversation_id}/documents/estimate": {
+      "post": {
+        "operationId": "document_estimate_conversations__conversation_id__documents_estimate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentEstimateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentEstimateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The requests a document needs and their estimated cost, for Allow once (R4)",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/conversations/{conversation_id}/documents/intent": {
+      "post": {
+        "operationId": "document_intent_conversations__conversation_id__documents_intent_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentIntentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentIntentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What a message asks for: a document, a change to one, or nothing (word rule, B7)",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/conversations/{conversation_id}/documents/plan": {
+      "post": {
+        "operationId": "document_plan_conversations__conversation_id__documents_plan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentPlanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan a document before anything is written (F4); the model says if a file is wanted",
         "tags": [
           "chat"
         ]
@@ -11098,6 +12705,451 @@
           }
         },
         "summary": "The summary of the earlier part of a long conversation; null while it fits (M-07)",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/documents/{document_id}": {
+      "delete": {
+        "operationId": "delete_document_documents__document_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete a document with every version; saved copies are not touched",
+        "tags": [
+          "documents"
+        ]
+      },
+      "get": {
+        "operationId": "get_document_documents__document_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A document card: name, type, length, versions",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/change": {
+      "post": {
+        "operationId": "document_change_documents__document_id__change_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentChangeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "Events: started, phase, delta, done, error (see docs/local-api-plan.md)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change a document by asking (F10): only that part is written again",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/documents/{document_id}/content": {
+      "get": {
+        "operationId": "document_content_documents__document_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentContentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A version of a document, for its view",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/plan": {
+      "put": {
+        "operationId": "document_plan_update_documents__document_id__plan_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentPlanUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The plan as the person changed it before Write (F4)",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/documents/{document_id}/progress": {
+      "get": {
+        "operationId": "document_progress_documents__document_id__progress_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentProgressOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The part being written, and its text",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/save": {
+      "post": {
+        "operationId": "save_document_documents__document_id__save_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCopyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save a copy where the person chose",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/save-target": {
+      "get": {
+        "operationId": "document_save_target_documents__document_id__save_target_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveTargetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What the save window offers",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/{document_id}/stop": {
+      "post": {
+        "operationId": "document_stop_documents__document_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop writing; what is finished is kept, marked Not finished (C11)",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/documents/{document_id}/write": {
+      "post": {
+        "operationId": "document_write_documents__document_id__write_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentWriteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "Events: started, phase, delta, done, error (see docs/local-api-plan.md)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write the parts not written yet (Write, Continue); progress streams as events",
         "tags": [
           "chat"
         ]
@@ -12573,6 +14625,100 @@
         ]
       }
     },
+    "/messages/{message_id}/save": {
+      "post": {
+        "operationId": "save_answer_messages__message_id__save_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCopyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save as: an answer as a file, with no AI",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/messages/{message_id}/save-target": {
+      "get": {
+        "operationId": "answer_save_target_messages__message_id__save_target_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveTargetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What Save as offers for an answer",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/models": {
       "get": {
         "operationId": "list_models_models_get",
@@ -13731,6 +15877,52 @@
         "summary": "Start a conversation",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/projects/{project_id}/documents": {
+      "get": {
+        "operationId": "project_documents_projects__project_id__documents_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DocumentOut"
+                  },
+                  "title": "Response Project Documents Projects  Project Id  Documents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A project's documents, newest first",
+        "tags": [
+          "documents"
         ]
       }
     },

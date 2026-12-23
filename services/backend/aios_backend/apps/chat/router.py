@@ -1,9 +1,9 @@
 """HTTP endpoints for conversations and messages (MVP 9.3). Thin: validate, call the service."""
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 from fastapi.responses import StreamingResponse
 
-from aios_backend.apps.chat import masking, service
+from aios_backend.apps.chat import drafting, masking, service
 from aios_backend.apps.chat.answers import Answers
 from aios_backend.apps.chat.schemas import (
     AddAnswerIn,
@@ -14,6 +14,15 @@ from aios_backend.apps.chat.schemas import (
     ConversationCreate,
     ConversationOut,
     ConversationPatch,
+    DocumentChangeIn,
+    DocumentEstimateIn,
+    DocumentEstimateOut,
+    DocumentIntentIn,
+    DocumentIntentOut,
+    DocumentPlanIn,
+    DocumentPlanOut,
+    DocumentPlanUpdateIn,
+    DocumentWriteIn,
     Exchange,
     GenerationOut,
     MaskChoiceIn,
@@ -154,18 +163,20 @@ def suggest_searches(
     session: DbSession,
     settings: AppSettings,
     answers: Answers,
+    generations: GenerationsDep,
 ) -> SuggestOut:
-    return service.suggest_searches(
-        session,
-        settings,
-        answers,
-        conversation_id,
-        body.text,
-        body.search_id,
-        body.allowed,
-        body.send_once,
-        body.knowledge_ids,
-    )
+    with generations.first():  # the start of the person's question: the background gives way
+        return service.suggest_searches(
+            session,
+            settings,
+            answers,
+            conversation_id,
+            body.text,
+            body.search_id,
+            body.allowed,
+            body.send_once,
+            body.knowledge_ids,
+        )
 
 
 @router.post(
@@ -390,3 +401,107 @@ def add_answer(
     conversation_id: str, message_id: str, body: AddAnswerIn, session: DbSession
 ) -> MessageOut:
     return service.add_answer(session, conversation_id, message_id, body.added)
+
+
+# ------------------------------------------------------------------ Documents as output v1.0
+@router.post(
+    "/conversations/{conversation_id}/documents/intent",
+    summary="What a message asks for: a document, a change to one, or nothing (word rule, B7)",
+)
+def document_intent(
+    conversation_id: str, body: DocumentIntentIn, session: DbSession
+) -> DocumentIntentOut:
+    return drafting.intent(session, conversation_id, body.text)
+
+
+@router.post(
+    "/conversations/{conversation_id}/documents/plan",
+    summary="Plan a document before anything is written (F4); the model says if a file is wanted",
+)
+def document_plan(
+    conversation_id: str,
+    body: DocumentPlanIn,
+    session: DbSession,
+    settings: AppSettings,
+    answers: Answers,
+    generations: GenerationsDep,
+) -> DocumentPlanOut:
+    return drafting.plan(session, settings, answers, generations, conversation_id, body)
+
+
+@router.post(
+    "/conversations/{conversation_id}/documents/estimate",
+    summary="The requests a document needs and their estimated cost, for Allow once (R4)",
+)
+def document_estimate(
+    conversation_id: str,
+    body: DocumentEstimateIn,
+    session: DbSession,
+    settings: AppSettings,
+    answers: Answers,
+) -> DocumentEstimateOut:
+    return drafting.estimate(
+        session, settings, answers, conversation_id, body.kind, body.sections, body.text
+    )
+
+
+@router.put(
+    "/documents/{document_id}/plan",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="The plan as the person changed it before Write (F4)",
+)
+def document_plan_update(
+    document_id: str, body: DocumentPlanUpdateIn, session: DbSession
+) -> Response:
+    drafting.update_plan(session, document_id, body)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/documents/{document_id}/write",
+    summary="Write the parts not written yet (Write, Continue); progress streams as events",
+    response_class=StreamingResponse,
+    responses=STREAM_RESPONSES,
+)
+def document_write(
+    document_id: str,
+    body: DocumentWriteIn,
+    db: Db,
+    settings: AppSettings,
+    answers: Answers,
+    generations: GenerationsDep,
+) -> StreamingResponse:
+    frames = drafting.stream_write(
+        db, settings, answers, generations, document_id, body.allowed, body.send_once
+    )
+    return StreamingResponse(frames, media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@router.post(
+    "/documents/{document_id}/change",
+    summary="Change a document by asking (F10): only that part is written again",
+    response_class=StreamingResponse,
+    responses=STREAM_RESPONSES,
+)
+def document_change(
+    document_id: str,
+    body: DocumentChangeIn,
+    db: Db,
+    settings: AppSettings,
+    answers: Answers,
+    generations: GenerationsDep,
+) -> StreamingResponse:
+    frames = drafting.stream_change(
+        db, settings, answers, generations, document_id, body.text, body.allowed, body.send_once
+    )
+    return StreamingResponse(frames, media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@router.post(
+    "/documents/{document_id}/stop",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Stop writing; what is finished is kept, marked Not finished (C11)",
+)
+def document_stop(document_id: str, db: Db, generations: GenerationsDep) -> Response:
+    drafting.stop(generations, db, document_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

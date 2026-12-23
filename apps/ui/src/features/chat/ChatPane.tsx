@@ -21,6 +21,8 @@ import { StarterList } from './Starters'
 import { SearchCard } from './search/SearchCard'
 import { useKnowledgeUse } from './knowledgeUse'
 import { SaveConversationButton } from './SaveToKnowledge'
+import { ChangingLine, NoticeCard, PlanningLine } from '@/features/documents/Cards'
+import { useConversationDocuments, useDocuments } from '@/features/documents/store'
 
 export function ChatPane({ conversation, project, onBack }: { conversation: Conversation; project: Project; onBack?: () => void }) {
   const messages = useStoreShallow((s) => s.messages.filter((m) => m.conversation_id === conversation.id))
@@ -142,6 +144,14 @@ export function ChatPane({ conversation, project, onBack }: { conversation: Conv
   }, [messages, conversation.moves, summary])
 
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
+  // Documents as output: this conversation's documents, and the newest card of each (an older one folds).
+  useConversationDocuments(conversation.id)
+  const notice = useDocuments((s) => s.notices[conversation.id])
+  const newestCard = useMemo(() => {
+    const out: Record<string, string> = {}
+    for (const m of messages) if (m.document_id) out[m.document_id] = m.id
+    return out
+  }, [messages])
   const busy = !!generation && generation.conversation_id === conversation.id
 
   return (
@@ -243,10 +253,14 @@ export function ChatPane({ conversation, project, onBack }: { conversation: Conv
                   onAskAgainWith={(ids) => void api.conversations.regenerate(conversation.id, ids, 'chosen')}
                   highlighted={highlightId === m.id}
                   askedFiles={filesFor[m.id]}
+                  latestCard={!m.document_id || newestCard[m.document_id] === m.id}
                 />
               )
             })
           )}
+          <PlanningLine conversationId={conversation.id} />
+          <ChangingLine conversationId={conversation.id} />
+          {notice && notice.kind !== 'limit' && <NoticeCard notice={notice} />}
           <SearchCard conversationId={conversation.id} restricted={conversation.classification_effective === 'restricted'} linkedModel={linkedModelName} />
         </div>
       </div>

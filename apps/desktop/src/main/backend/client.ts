@@ -47,6 +47,39 @@ export class BackendClient {
     return JSON.parse(text) as T;
   }
 
+  /** Like `requestLong`, for a stream of server-sent events read to its end (writing a document,
+   * Documents as output F5): the whole body as text. */
+  async requestText(method: string, path: string, body?: unknown): Promise<string> {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const { status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: "127.0.0.1",
+          port: this.#port,
+          path,
+          method,
+          headers: {
+            Authorization: `Bearer ${this.#token}`,
+            "Content-Type": "application/json",
+            Accept: "text/event-stream",
+            ...(payload === undefined ? {} : { "Content-Length": Buffer.byteLength(payload) }),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c: Buffer) => chunks.push(c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+          res.on("error", reject);
+        },
+      );
+      req.on("error", reject);
+      if (payload !== undefined) req.write(payload);
+      req.end();
+    });
+    if (status < 200 || status >= 300) throw new Error(codeOf(status, text));
+    return text;
+  }
+
   /** Throws `Error(code)`: the backend's `{"error": code}`, else `backend_<status>`. */
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const res = await fetch(this.#base + path, {

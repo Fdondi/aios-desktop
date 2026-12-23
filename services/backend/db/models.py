@@ -646,3 +646,59 @@ class MessageFile(Base):
     name: Mapped[str] = mapped_column(String(260))
     kind: Mapped[str] = mapped_column(String(32))
     read: Mapped[str] = mapped_column(String(300), default="")
+
+
+class Document(Timestamps, Base):
+    """A document the AI wrote in a conversation (Documents as output v1.0, B2, D5, R6): kept as
+    text in the encrypted chats.db, never as a file. A file is built from it only when the person
+    saves a copy. Gone with its conversation (R13). ``kind``: document | presentation;
+    ``file_type``: docx | xlsx | pdf | pptx, what was asked for; ``status``: plan | writing |
+    stopped (shown as Not finished) | done | failed. ``plan``: JSON list of the sections or slides
+    the person agreed to, each ``{"title", "note"}``. ``request`` is what the person asked for."""
+
+    __tablename__ = "documents"
+    __table_args__ = (Index("ix_documents_conversation", "conversation_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"))
+    # The answer that shows the card; the document stays if that message goes.
+    message_id: Mapped[str | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(ENUM, default="document")
+    file_type: Mapped[str] = mapped_column(ENUM, default="docx")
+    title: Mapped[str] = mapped_column(String(300))
+    language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Who it is for, from the plan ("for the board"): under the title with the date (D9).
+    audience: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(ENUM, default="plan")
+    plan: Mapped[str] = mapped_column(Text, default="[]")
+    request: Mapped[str] = mapped_column(Text, default="")
+    # Written from My secure knowledge (R5, C15): only the AI on this computer may write it.
+    from_knowledge: Mapped[bool] = mapped_column(Boolean, default=False)
+    provider: Mapped[str | None] = mapped_column(ENUM, nullable=True)
+    model_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=0)  # the newest version's number
+    # What the parts are written from (B11): JSON ``{"knowledge_ids", "mode", "attachment_ids"}``
+    # as the request chose them; ids only, never text.
+    material: Mapped[str] = mapped_column(Text, default="{}")
+    # Allow once was given for this document (R4): asked once, with the cost of all its requests.
+    allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class DocumentVersion(Base):
+    """One version of a document (F10, F11): its sections as the Markdown answers use, the sources
+    found by code (B12) and what was left out (F13). The last 10 are kept; deleting the document
+    removes them all (R13). ``sections``: JSON list of ``{"title", "text"}``; ``sources``: JSON
+    list of ``{"title", "place", "url"}``; ``notes``: JSON object of counts and figures."""
+
+    __tablename__ = "document_versions"
+    __table_args__ = (Index("ix_document_versions_document", "document_id", "number", unique=True),)
+
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column(Integer)
+    sections: Mapped[str] = mapped_column(Text, default="[]")
+    sources: Mapped[str] = mapped_column(Text, default="[]")
+    notes: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

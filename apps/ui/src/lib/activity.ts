@@ -84,6 +84,9 @@ function skillOf(p: Record<string, unknown>): { name: string; publisher?: string
   return entry ? { name: entry.name, publisher: entry.publisher } : undefined
 }
 
+/** The kind of file, as Activity names it (R12). */
+const DOCUMENT_FILE: Record<string, string> = { docx: 'Word', pdf: 'PDF', xlsx: 'Excel', pptx: 'PowerPoint' }
+
 export function describeEvent(e: EvidenceEvent, l: ActivityLookups): ActivityLine {
   const who: ActivityLine['who'] = e.actor === 'user' ? 'You' : e.actor === 'operator' ? 'An operator' : 'AIOS'
   const project = l.projects.find((p) => p.id === e.project_id)?.name
@@ -216,6 +219,31 @@ export function describeEvent(e: EvidenceEvent, l: ActivityLookups): ActivityLin
     }
     case 'file_removed':
       return { ...base, kind: 'knowledge', what: 'Removed a file from a conversation, with the text AIOS read from it' }
+    // Documents as output (R12): ids, kinds and counts only, never a title or a word of the text.
+    case 'document_created': {
+      const file = DOCUMENT_FILE[String(p.file_type)] ?? 'Word'
+      const parts = typeof p.parts === 'number' ? p.parts : 0
+      const count = p.file_type === 'xlsx' ? pluralise(parts, 'table') : pluralise(parts, p.kind === 'presentation' ? 'slide' : 'section')
+      const asked = p.kind === 'presentation' ? 'a presentation' : 'a document'
+      const ran = e.provider === 'resource' ? 'with a linked AI model' : e.provider === 'company' ? 'on the company server' : 'on this computer'
+      return { ...base, who: 'You', kind: 'questions', what: `Asked for ${asked}. The AI wrote it ${ran} (${file}, ${count})`, about: conversation }
+    }
+    case 'document_changed': {
+      const file = DOCUMENT_FILE[String(p.file_type)] ?? 'Word'
+      const version = typeof p.version === 'number' ? p.version : 2
+      const part = p.kind === 'presentation' ? 'slide' : 'section'
+      const what = typeof p.section === 'number' ? `${part} ${p.section} of a document again` : p.op === 'remove' ? `a document without a ${part}` : p.op === 'add' ? `a new ${part} into a document` : 'a document again'
+      return { ...base, who: 'You', kind: 'questions', what: `Asked for a change. The AI wrote ${what} (${file}, version ${version})`, about: conversation }
+    }
+    case 'document_exported': {
+      const file = DOCUMENT_FILE[String(p.file_type)] ?? 'Word'
+      const size = typeof p.size_bytes === 'number' ? `, ${Math.max(1, Math.round(p.size_bytes / 1024))} KB` : ''
+      return { ...base, who: 'You', kind: 'sharing', what: `Saved a copy of ${p.source === 'answer' ? 'an answer' : 'a document'} outside AIOS (${file}${size})`, about: conversation }
+    }
+    case 'document_deleted': {
+      const versions = typeof p.versions === 'number' ? p.versions : 1
+      return { ...base, who: 'You', kind: 'questions', what: `Deleted a document with ${versions === 1 ? 'its version' : `its ${versions} versions`}. Copies you saved are not touched`, about: conversation }
+    }
     case 'knowledge_used': {
       const docs = typeof p.documents === 'number' ? p.documents : 0
       const searched = typeof p.searched === 'number' ? p.searched : 0

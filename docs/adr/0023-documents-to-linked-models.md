@@ -68,7 +68,7 @@ it; a placeholder inside a link's address is never replaced (R12). A tool that o
 a linked model would need its own decision, with a fixed list of places it may reach.
 
 **Consequences.**
-- Migration 0033: `knowledge_finds`, `masking_parts`, and columns on `knowledge_docs`,
+- Migration 0035: `knowledge_finds`, `masking_parts`, and columns on `knowledge_docs`,
   `knowledge_scopes` and `chat_files`.
 - `linked_documents: false` in `operator.json` keeps documents and files here for everyone. So does
   switching prompt masking off: unmasked documents never leave.

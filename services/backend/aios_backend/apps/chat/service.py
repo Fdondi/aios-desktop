@@ -13,7 +13,7 @@ import secrets
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -58,7 +58,14 @@ from aios_backend.library import search as library_search
 from aios_backend.privacy import detect as privacy_detect
 from aios_backend.privacy import rules as _masking_rules
 from aios_backend.privacy.masker import Part
-from aios_backend.runtime import STOP_WAIT_SECONDS, Busy, Generation, Generations
+from aios_backend.runtime import (
+    STOP_WAIT_SECONDS,
+    Busy,
+    Generation,
+    Generations,
+    Stopped,
+    giving_way,
+)
 from aios_backend.websearch import client as websearch
 from aios_backend.websearch import services as search_services
 from aios_common.canonical import b64url, jcs, tagged_hash
@@ -522,6 +529,7 @@ def message_out(session: Session, messages: list[Message]) -> list[MessageOut]:
     saved = repo.sources(session, [m.id for m in messages if m.knowledge])
     kept = repo.saved_answers(session, [m.id for m in messages if m.role == "assistant"])
     asked = repo.message_files(session, [m.id for m in messages if m.role == "user"])
+    cards = repo.documents_for_messages(session, [m.id for m in messages if m.role == "assistant"])
     out = []
     for m in messages:
         seq = seqs.get(m.evidence_outbox_id) if m.evidence_outbox_id else None
@@ -538,17 +546,49 @@ def message_out(session: Session, messages: list[Message]) -> list[MessageOut]:
                     "sent_as_is": shown[1] if shown else None,
                     "parts_sent": shown[2] if shown else None,
                     "web": web.get(m.id),
-                    "knowledge": _knowledge_of(m),
+                    "knowledge": _shown_knowledge(m),
                     "sources": _sources_out(saved.get(m.id, [])),
                     "saved_doc_id": kept.get(m.id),
                     "files": [
                         {"file_id": f.file_id, "name": f.name, "kind": f.kind, "read": f.read}
                         for f in asked.get(m.id, [])
                     ],
+                    **_document_line(m, cards.get(m.id)),
                 }
             )
         )
     return out
+
+
+_DOCUMENT_MARKS = ("document", "document_deleted", "asked_for")
+
+
+def _shown_knowledge(m: Message) -> dict[str, object] | None:
+    """What an answer says about My secure knowledge. A line about a document keeps its own
+    mark (``drafting._card_meta``) for staying behind, not for the window."""
+    meta = _knowledge_of(m)
+    return None if meta is not None and meta.get("kind") in _DOCUMENT_MARKS else meta
+
+
+def _document_line(m: Message, current: str | None) -> dict[str, object]:
+    """A message about a document (Documents as output F6, F10, R13): which document and version
+    a card or change line is about, a line left by a deleted document, or what was picked with
+    Create a document."""
+    meta = _knowledge_of(m) or {}
+    kind = meta.get("kind")
+    version = meta.get("version")
+    asked = meta.get("asked_for")
+    return {
+        "document_id": current
+        or (str(meta["document_id"]) if kind == "document" and meta.get("document_id") else None),
+        "document_version": version
+        if isinstance(version, int)
+        else (1 if kind == "document" else None),
+        "document_deleted": kind == "document_deleted",
+        "asked_for": asked
+        if kind == "asked_for" and asked in ("document", "workbook", "presentation")
+        else None,
+    }
 
 
 def _knowledge_of(m: Message) -> dict[str, object] | None:
@@ -849,10 +889,11 @@ def _prepared(
 
 
 def _begin(
-    generations: Generations, conv: Conversation, message_id: str, provider: str
+    generations: Generations, conv: Conversation, message_id: str, provider: str | None = None
 ) -> Generation:
+    """``provider``: where the answer is made, when not the conversation's (``_where``)."""
     try:
-        return generations.begin(conv.id, message_id, provider)
+        return generations.begin(conv.id, message_id, provider or conv.current_provider)
     except Busy as exc:
         raise AppError("busy", 409) from exc
 
@@ -884,20 +925,10 @@ def _produce(
         if restorer is not None and (tail := restorer.flush()):
             emit(tail)
 
+    if generation.cancel.is_set():  # Stop while the summary was made: nothing is sent
+        return "", "stopped", None
     chunks = answers.answer(provider, info.model_id, context)
-    # Stop must work before the first word too, while the engine still reads a long question
-    # (found in testing: "stop_timeout"). A watcher closes the request as soon as Stop is pressed.
-    finished = threading.Event()
-    abort = getattr(chunks, "abort", None)
-    if callable(abort):
-
-        def watch() -> None:
-            while not finished.is_set():
-                if generation.cancel.wait(0.2):
-                    abort()
-                    return
-
-        threading.Thread(target=watch, name="aios-stop-watch", daemon=True).start()
+    finished = _closed_on_stop(chunks, generation.cancel)
     try:
         for chunk in chunks:
             if generation.cancel.is_set():
@@ -923,6 +954,24 @@ def _produce(
         close = getattr(chunks, "close", None)
         if callable(close):
             close()
+
+
+def _closed_on_stop(chunks: object, cancel: threading.Event) -> threading.Event:
+    """Stop must work before the first word too, while the engine still reads a long prompt
+    (found in testing: "stop_timeout"). A watcher closes the request as soon as ``cancel`` is
+    set; setting the returned event ends the watcher."""
+    finished = threading.Event()
+    abort = getattr(chunks, "abort", None)
+    if callable(abort):
+
+        def watch() -> None:
+            while not finished.is_set():
+                if cancel.wait(0.2):
+                    abort()
+                    return
+
+        threading.Thread(target=watch, name="aios-stop-watch", daemon=True).start()
+    return finished
 
 
 def _usage(chunks: object) -> tuple[int, int] | None:
@@ -1028,12 +1077,14 @@ def _generate(
     producer: AnswerSource | None = None,
     made: "Composed | None" = None,
     prepared: linked_documents.Prepared | None = None,
+    generation: Generation | None = None,
 ) -> MessageOut:
     """Produce and store a whole answer in this request. Stop can end it early. ``asked``: the
     person's message (id, text), numbered first and recorded when it goes to a cloud model.
-    ``producer``: what writes this answer when it is not ``answers`` (a list written by code)."""
+    ``producer``: what writes this answer when it is not ``answers`` (a list written by code).
+    ``generation``: the one the summary was made under (``_summary_first``), if it was."""
     provider = _where(conv, info)
-    generation = _begin(generations, conv, assistant.id, provider)
+    generation = generation or _begin(generations, conv, assistant.id, provider)
     result: MessageOut | None = None
     try:
         # Masked before anything is stored: if masking fails, the message is not kept or sent.
@@ -1074,8 +1125,9 @@ def _generate(
         result = message_out(session, [assistant])[0]
         session.commit()  # stored before the summary job reads the conversation
         sessions = sessionmaker(bind=session.get_bind(), expire_on_commit=False)
-        _refresh_later(sessions, answers, generations, conv.id, info)
-        _title_later(sessions, answers, generations, conv.id)
+        _refresh_later(sessions, answers, generations, conv.id, info, generation)
+        answered = Answered(conv.current_provider, info.model_id, sent, content)
+        _title_later(sessions, answers, generations, conv.id, answered, generation)
         return result
     finally:
         generations.end(generation, result)
@@ -1119,6 +1171,9 @@ SUMMARY_INSTRUCTION = (
 )
 SUMMARY_NOTE = "Summary of the earlier part of this conversation:\n"
 SUMMARY_MAX_TOKENS = 400  # about 300 words: a longer summary is cut at its last full sentence
+# Summaries made one after the other when the part to summarise is bigger than the model can read
+# at once (the person kept writing while summaries gave way): each covers the oldest part left.
+SUMMARY_ROUNDS = 8
 
 
 def _summary_note(summary: Summary | None) -> list[dict[str, str]]:
@@ -1159,24 +1214,18 @@ def _after_summary(
 ) -> tuple[Summary | None, list[Message]]:
     """The latest summary and the usable messages it does not cover. For a model off this
     computer (``local`` False), answers written from documents stay behind, and so does a summary
-    made from them (whole-library spec R3, T15); the rest is as ``documents.as_sent`` gives it."""
+    made from them (whole-library spec R3, T15). A summary made off this computer never read
+    them (they stayed behind then too), so it is kept. The rest is as ``documents.as_sent``
+    gives it."""
     usable = _usable(history)
     summary = repo.latest_summary(session, conv.id)
     if not local:
         ids = [m.id for m in usable]
-        # A linked model's summary never saw what AIOS answered here (``as_sent``): it is kept,
-        # or every later answer would pay for a new one.
-        seen_here = summary is not None and summary.provider == "local"
-
-        def stays(m: Message) -> bool:
-            return documents.marked(m) and (seen_here or not documents.answered_here(m))
-
-        if summary is not None and summary.covers_until_message_id in ids:
-            covered = usable[: ids.index(summary.covers_until_message_id) + 1]
-            if any(stays(m) for m in covered):
+        if summary is not None and summary.provider == "local":
+            until = summary.covers_until_message_id
+            covered = usable[: ids.index(until) + 1] if until in ids else usable
+            if any(documents.marked(m) for m in covered):
                 summary = None
-        elif summary is not None and any(stays(m) for m in usable):
-            summary = None
         usable = [m for m in map(documents.as_sent, usable) if m is not None]
     if summary is None:
         return None, usable
@@ -1200,12 +1249,43 @@ def _newest_within(messages: list[Message], room: int, count: Count) -> list[Mes
 
 
 def refresh_summary(
-    session: Session, answers: AnswerSource, info: ModelInfo, conv: Conversation
+    session: Session,
+    answers: AnswerSource,
+    info: ModelInfo,
+    conv: Conversation,
+    gives_way: tuple[Generations, Generation | None] | None = None,
+    cancel: threading.Event | None = None,
 ) -> Summary | None:
     """After an answer (MVP 11.2): once the messages after the latest summary take more than
     three quarters of the budget, summarise all but the newest quarter. The next request then has
     a current summary and room for the question, and the next refresh is half a budget of new
-    messages away (not after every answer). Returns the new summary, or None."""
+    messages away (not after every answer). When the part to summarise does not fit the model at
+    once, its oldest part is summarised first, then the rest with that summary, until none is
+    due. Each round is stored at once, so the database is not held while the next one is
+    written. Returns the newest summary made, or None."""
+    made = None
+    for _ in range(SUMMARY_ROUNDS):
+        due = _summary_due(session, answers, info, conv)
+        if due is None:
+            break
+        summary, older = due
+        if made is not None and (summary is None or summary.id != made.id):
+            break  # the next round would not build on it: the same request would be sent again
+        new = _summarise(session, answers, info, conv, summary, older, gives_way, cancel)
+        if new is None:
+            break
+        session.commit()
+        made = new
+    return made
+
+
+def _summary_due(
+    session: Session, answers: AnswerSource, info: ModelInfo, conv: Conversation
+) -> tuple[Summary | None, list[Message]] | None:
+    """The latest summary and the messages to summarise now, or None when no summary is due:
+    the messages after the latest summary take more than three quarters of the budget."""
+    if info.model_id == documents.LIBRARY_MODEL:
+        return None  # a list or summary written by code: no model to summarise with
     count = token_counter(answers, conv.current_provider, info.model_id)
     budget = context_budget(info.context_length)
     local = conv.current_provider == "local"
@@ -1215,7 +1295,79 @@ def refresh_summary(
         return None
     keep = _newest_within(after, budget // 4, count)
     older = after[: len(after) - len(keep)]
-    return _summarise(session, answers, info, conv, summary, older) if older else None
+    return (summary, older) if older else None
+
+
+def _summary_first(
+    session: Session,
+    answers: AnswerSource,
+    generations: Generations,
+    info: ModelInfo,
+    conv: Conversation,
+    message_id: str,
+) -> Generation | None:
+    """Before an answer, when the summary is due and was not made in the background (the person
+    kept writing, and the background summary gave way): make it now, then answer with it. MVP
+    11.2 would otherwise leave the oldest messages out with nothing covering them, and on the
+    local engine a prompt whose start moves on every message is read again in full each time.
+
+    The answer is shown at once as "preparing" under ``message_id``, the id it keeps (MVP: a
+    "Preparing context" indicator while a long prompt is processed). A summary already being
+    made in the background is waited for, not stopped and made again.
+
+    Returns the generation the answer goes on under, so Stop works all through: pressed while
+    the summary is made or waited for, the summary is not kept, and the caller sends no answer
+    request (``_stopped_early``). None when no summary was due. The caller ends it if it fails
+    before the answer is written."""
+    if _summary_due(session, answers, info, conv) is None:
+        return None
+    # A write still pending here (the Allow once record) would hold the database: the background
+    # summary could not store itself until it timed out, and was then made again.
+    session.commit()
+    try:
+        generation = generations.begin(conv.id, message_id, conv.current_provider, spare=conv.id)
+    except Busy as exc:
+        raise AppError("busy", 409) from exc
+    try:
+        # The background summary, if it is being made. Stopped while waiting: it is stopped too.
+        if not generations.background.join(conv.id, until=generation.cancel):
+            generations.background.stop_all()
+            log_event(log, "summary_stopped")
+            return generation
+        session.expire_all()  # what it stored
+        if refresh_summary(session, answers, info, conv, cancel=generation.cancel) is not None:
+            session.commit()
+    except BaseException:
+        generations.end(generation)
+        raise
+    return generation
+
+
+def _stopped_early(generation: Generation | None) -> bool:
+    return generation is not None and generation.cancel.is_set()
+
+
+def _stopped_exchange(
+    session: Session, conv: Conversation, info: ModelInfo, text: str, answer_id: str
+) -> tuple[Message, Message]:
+    """Stop was pressed before the answer was asked for: the question is kept, with an empty
+    answer marked stopped. Nothing was sent to the model."""
+    position = repo.next_position(session, conv.id)
+    common = _message_common(conv, info)
+    user = Message(
+        id=_new_id(), position=position, role="user", content=text, status="complete", **common
+    )
+    assistant = Message(
+        id=answer_id,
+        position=position + 1,
+        role="assistant",
+        content="",
+        status="stopped",
+        **common,
+    )
+    repo.add(session, user, assistant)
+    session.commit()
+    return user, assistant
 
 
 def _refresh_later(
@@ -1224,18 +1376,38 @@ def _refresh_later(
     generations: Generations,
     conversation_id: str,
     info: ModelInfo,
+    after: Generation | None = None,
 ) -> None:
-    """Refresh the conversation's summary in the background, after the answer is stored."""
+    """Refresh the conversation's summary in the background, after the answer is stored (the
+    answer ``after``). A question in this conversation waits for it (``_summary_first``): it is
+    the summary that question needs. An answer in another conversation stops it (``giving_way``);
+    nothing of it is kept, and it is made later, first thing when this conversation is asked."""
     if info.model_id == documents.LIBRARY_MODEL:
         return  # a list or summary written by code: no model to summarise with
 
     def work() -> None:
         with sessions() as session:
             conv = repo.get_conversation(session, conversation_id)
-            if conv is not None and refresh_summary(session, answers, info, conv) is not None:
+            made = (
+                refresh_summary(session, answers, info, conv, (generations, after))
+                if conv
+                else None
+            )
+            if made is not None:
                 session.commit()
 
     generations.background.start(conversation_id, work)
+
+
+@dataclass(frozen=True)
+class Answered:
+    """The request an answer was written for, as sent, and the answer: a title request can then
+    continue the conversation the local engine holds (``titles.follow_up``)."""
+
+    provider: str
+    model_id: str
+    messages: list[dict[str, str]]
+    answer: str
 
 
 def _title_later(
@@ -1243,11 +1415,18 @@ def _title_later(
     answers: AnswerSource,
     generations: Generations,
     conversation_id: str,
+    answered: Answered | None = None,
+    after: Generation | None = None,
 ) -> None:
     """Title the conversation in the background after an answer, with the local model only when it
     is already running: never a cloud or company model (an extra request the person did not
-    allow), never loading a model only for a title. Tried after each of the first answers until a
-    title is made; a title the person typed is never replaced. Logs hold no title."""
+    allow), never loading a model only for a title. ``after``: the answer this title follows,
+    which may still be ending when the job starts. Tried after each of the first answers until a
+    title is made; a title the person typed is never replaced. Logs hold no title.
+
+    The engine has one slot, so the person's next message would wait for a title being written:
+    no title starts while another answer is being written, and one being written is stopped when
+    an answer begins (``runtime.giving_way``). It is tried again after that answer."""
     loaded = getattr(answers, "loaded_local", None)
 
     def work() -> None:
@@ -1263,11 +1442,25 @@ def _title_later(
             model_id = loaded() if callable(loaded) else None
             if not isinstance(model_id, str) or answers.model("local", model_id) is None:
                 return  # not running now: the title by rules stays; tried after the next answer
-            messages = titles.request(first.content, replies[0].content)
+            if (
+                answered is not None
+                and answered.provider == "local"
+                and answered.model_id == model_id
+            ):
+                messages = titles.follow_up(answered.messages, answered.answer)
+            else:
+                messages = titles.request(first.content, replies[0].content)
             try:
-                chunks = answers.answer("local", model_id, messages)
-                reply = _capped_to(chunks, titles.TITLE_MAX * 4)
+                with giving_way(
+                    generations, answers.answer("local", model_id, messages), after
+                ) as chunks:
+                    reply: str | None = _capped_to(chunks, titles.TITLE_MAX * 4)
+            except Stopped:
+                log_event(log, "title_stopped")
+                return
             except Exception:
+                reply = None
+            if reply is None:
                 log_event(log, "title_failed")
                 return
             title = titles.clean(reply)
@@ -1302,6 +1495,13 @@ def _capped_to(chunks: Iterator[str], limit: int) -> str:
     return "".join(parts)[:limit]
 
 
+def _until_set(chunks: Iterable[str], cancel: threading.Event) -> Iterator[str]:
+    for chunk in chunks:
+        if cancel.is_set():
+            return
+        yield chunk
+
+
 def _capped(chunks: Iterator[str]) -> str:
     """The summary text, at most ``SUMMARY_MAX_TOKENS``: past the cap the request is closed (the
     engine stops) and the text ends at its last full sentence."""
@@ -1330,17 +1530,37 @@ def _summarise(
     conv: Conversation,
     previous: Summary | None,
     older: list[Message],
+    gives_way: tuple[Generations, Generation | None] | None = None,
+    cancel: threading.Event | None = None,
 ) -> Summary | None:
     """Summarise ``older`` (after the previous summary) with the same model, through the router
     and the gateway like any answer. Stored, and recorded as a content-free inference event.
     Returns None when the model gave nothing; the request then goes on with the newest messages.
+    ``cancel``: Stop, pressed while the summary is made before an answer. The request is closed
+    at once and nothing of it is kept.
+
+    The previous summary and the oldest messages are what the model reads: they hold what was
+    said first (who the person is, what they want) and everything summarised before. Messages
+    that do not fit are left for the next summary (``refresh_summary``), never cut from the start.
+    Counted with the safety margin (``safe_estimate``): a tokenizer can make more tokens of a text
+    than the estimate, and a request filled to the last estimated token would then not fit.
     """
+    room = context_budget(info.context_length) - safe_estimate(SUMMARY_INSTRUCTION)
     lines = [f"Earlier summary: {previous.content}"] if previous else []
-    lines += [f"{'User' if m.role == 'user' else 'Assistant'}: {m.content}" for m in older]
-    room = context_budget(info.context_length) - estimate_tokens(SUMMARY_INSTRUCTION)
+    used = sum(safe_estimate(line) + 1 for line in lines)  # + 1: the blank line between
+    taken: list[Message] = []
+    for m in older:
+        line = f"{'User' if m.role == 'user' else 'Assistant'}: {m.content}"
+        cost = safe_estimate(line) + 1
+        if taken and used + cost > room:
+            break
+        taken.append(m)
+        lines.append(line)
+        used += cost
+    older = taken
     transcript = "\n\n".join(lines)
-    if estimate_tokens(transcript) > room:  # keep the most recent part that fits
-        transcript = transcript[-int(room * 3.5) :]
+    if safe_estimate(transcript) > room:  # one message alone is too long: its start is kept
+        transcript = transcript[: int(room * 3.5 / ESTIMATE_MARGIN)]
     messages = [
         {"role": "system", "content": SUMMARY_INSTRUCTION},
         {"role": "user", "content": transcript},
@@ -1349,7 +1569,28 @@ def _summarise(
         messages, masked = _outgoing(
             answers, conv.current_provider, messages, _policy(session, conv, answers)
         )
-        text = _capped(answers.answer(conv.current_provider, info.model_id, messages))
+        if cancel is not None and cancel.is_set():
+            raise Stopped
+        chunks = answers.answer(conv.current_provider, info.model_id, messages)
+        if gives_way is not None:
+            with giving_way(gives_way[0], chunks, gives_way[1]) as reading:
+                text = _capped(reading)
+        elif cancel is not None:
+            finished = _closed_on_stop(chunks, cancel)
+            try:
+                text = _capped(_until_set(chunks, cancel))
+            finally:
+                finished.set()
+                close = getattr(chunks, "close", None)
+                if callable(close):
+                    close()
+            if cancel.is_set():
+                raise Stopped
+        else:
+            text = _capped(chunks)
+    except Stopped:
+        log_event(log, "summary_stopped")
+        return None
     except Exception:
         return None
     if masked is not None:
@@ -1433,20 +1674,25 @@ def _check_size(
         raise AppError("message_too_large", 413)
 
 
-# Said to the model when documents go with a question: small models otherwise repeat an earlier
-# "I cannot access your files" from the conversation (found in testing).
-DOCUMENTS_SYSTEM = (
-    "The person's own documents from My secure knowledge are in their latest message, as text "
-    "AIOS read on this computer. You can read them: answer from them. Never say that you cannot "
-    "access, open or read their files, even if an earlier answer in this conversation said so."
+# Said to the model when documents go with a question and the document step gave no rules of its
+# own: small models otherwise repeat an earlier "I cannot access your files" from the
+# conversation (found in testing).
+DOCUMENTS_NOTE = (
+    "The person's own documents from My secure knowledge are below, as text AIOS read on this "
+    "computer. You can read them: answer from them. Never say that you cannot access, open or "
+    "read their files, even if an earlier answer in this conversation said so."
 )
 
 
-def _with_documents_note(extra: str, plan: "documents.Plan | None") -> str:
-    """The system note when documents go with the question: that the model can read them, and
-    how to answer from them (kept apart from the passages, which go in the question)."""
-    rules = plan.rules if plan is not None and plan.rules else ""
-    return "\n\n".join(part for part in (DOCUMENTS_SYSTEM, rules, extra) if part)
+def _document_rules(plan: "documents.Plan | None", found: bool) -> str | None:
+    """How to answer from the documents that go with this question (``found``), or what AIOS
+    searched when it found nothing. They go in the question with the passages, not in the
+    system message: the start of the prompt then stays the same, so the local engine does not
+    read the whole conversation again on a document question and on the one after it. Measured
+    on Light and Standard (2026-12-18): no refusals and no rule repeated either way, and
+    Standard cited its passages 10 times in 10 here against 3 in 10 from the system message."""
+    rules = plan.rules if plan is not None and plan.rules else None
+    return (rules or DOCUMENTS_NOTE) if found else rules
 
 
 KNOWLEDGE_NOTE = (
@@ -1461,8 +1707,9 @@ KNOWLEDGE_SHARE = 2  # documents take at most 1/2 of the context budget
 LOCAL_DOCUMENT_TOKENS = 2_000
 
 
-# The question as the model reads it: the document text first, then this and the question. Small
-# models find a document in the question far more reliably than in a system note.
+# The question as the model reads it: how to answer from the documents, the document text, then
+# this and the question. Small models find a document in the question far more reliably than in a
+# system note.
 ASKED = "\n\n---\nQuestion: "
 
 
@@ -1689,12 +1936,10 @@ def _compose(
             session, conv, info, text, knowledge_ids, mode, collection, history
         )
     file_note = fstep.note if fstep is not None else None
-    if note or file_note:
-        extra = _with_documents_note(extra, plan)
-    elif plan is not None and plan.rules:  # nothing found: what AIOS searched (no text)
-        extra = "\n\n".join(part for part in (plan.rules, extra) if part)
+    rules = _document_rules(plan, bool(note or file_note))
+    before = [[Part(rules)]] if rules else []
     # Web pages are public: masked with the lighter rule (Document masking R16, B18).
-    before = [[Part(results, light=True)]] if results else []
+    before += [[Part(results, light=True)]] if results else []
     before += [[Part(file_note)]] if file_note else []
     before += [opened.parts if opened is not None else [Part(note)]] if note else []
     parts = [p for n, group in enumerate(before) for p in ([Part("\n\n")] if n else []) + group]
@@ -1724,6 +1969,7 @@ def _new_exchange(
     attachment_ids: list[str] | None = None,
     pick: linked_documents.Pick | None = None,
     own: documents.Plan | None = None,
+    assistant_id: str | None = None,
 ) -> tuple[Message, Message, Composed]:
     """Add the user's message and an empty answer; returns them with the request to send
     (``_compose``). ``attachment_ids``: the files of the conversation it is asked with."""
@@ -1753,7 +1999,12 @@ def _new_exchange(
         id=_new_id(), position=position, role="user", content=text, status="complete", **common
     )
     assistant = Message(
-        id=_new_id(), position=position + 1, role="assistant", content="", status="error", **common
+        id=assistant_id or _new_id(),
+        position=position + 1,
+        role="assistant",
+        content="",
+        status="error",
+        **common,
     )
     repo.add(session, user, assistant)
     if plan is not None:
@@ -1850,51 +2101,77 @@ def send(
         if found is not None
         else (None, {})
     )
-    user, assistant, made = _new_exchange(
-        session,
-        answers,
-        conv,
-        info,
-        clean,
-        knowledge_ids,
-        count,
-        mode=mode,
-        collection=collection,
-        results=results,
-        attachment_ids=attachment_ids,
-        pick=prepared.pick if prepared is not None else None,
-        own=own,
+    answer_id = _new_id()
+    # An answer AIOS writes itself sends nothing, so no summary is made for it either (F8).
+    generation = (
+        None
+        if own is not None
+        else _summary_first(session, answers, generations, info, conv, answer_id)
     )
-    if found is not None:  # the answer keeps its words and the pages the AI was given (B8)
-        made.searched = tuple(f.words for f in found.found)
-        kept = []
-        for row in repo.web_searches(session, [f.row_id for f in found.found]):
-            row.message_id = assistant.id
-            # Only titles and addresses for good: Brave allows only temporary storage of results.
-            row.pages = json.dumps([{"title": p.title, "url": p.url} for p in given[row.id]])
-            kept.append(searching.Found(row.words, given[row.id], row.id))
-        # The page text stays in memory for a while, so Ask again reads the same pages.
-        searching.GIVEN.keep(assistant.id, kept)
-        session.flush()
-    producer, made_by = _producer(answers, info, made.plan)
-    assistant_out = _generate(
-        session,
-        answers,
-        generations,
-        made_by,
-        conv,
-        assistant,
-        made.context,
-        False,
-        (user.id, clean),
-        send_once,
-        producer,
-        made,
-        prepared,
-    )
-    if found is not None:  # only now: a request refused before it left is shown and sent again
-        searching.ROUNDS.end(found.id)
-    return Exchange(user=message_out(session, [user])[0], assistant=assistant_out)
+    try:
+        if _stopped_early(generation):
+            asked, stopped = _stopped_exchange(session, conv, info, clean, answer_id)
+            exchange = Exchange(
+                user=message_out(session, [asked])[0], assistant=message_out(session, [stopped])[0]
+            )
+            assert generation is not None
+            generations.end(generation, exchange.assistant)
+            return exchange
+        # Begun before the documents are read and the words masked: both may ask the local
+        # model, and the background gives way to the question from here (``Generations.begin``).
+        where = "local" if own is not None else conv.current_provider
+        generation = generation or _begin(generations, conv, answer_id, where)
+        user, assistant, made = _new_exchange(
+            session,
+            answers,
+            conv,
+            info,
+            clean,
+            knowledge_ids,
+            count,
+            mode=mode,
+            collection=collection,
+            results=results,
+            attachment_ids=attachment_ids,
+            pick=prepared.pick if prepared is not None else None,
+            own=own,
+            assistant_id=answer_id,
+        )
+        if found is not None:  # the answer keeps its words and the pages the AI was given (B8)
+            made.searched = tuple(f.words for f in found.found)
+            kept = []
+            for row in repo.web_searches(session, [f.row_id for f in found.found]):
+                row.message_id = assistant.id
+                # Only titles and addresses for good: Brave allows only temporary storage of
+                # results.
+                row.pages = json.dumps([{"title": p.title, "url": p.url} for p in given[row.id]])
+                kept.append(searching.Found(row.words, given[row.id], row.id))
+            # The page text stays in memory for a while, so Ask again reads the same pages.
+            searching.GIVEN.keep(assistant.id, kept)
+            session.flush()
+        producer, made_by = _producer(answers, info, made.plan)
+        assistant_out = _generate(
+            session,
+            answers,
+            generations,
+            made_by,
+            conv,
+            assistant,
+            made.context,
+            False,
+            (user.id, clean),
+            send_once,
+            producer,
+            made,
+            prepared,
+            generation,
+        )
+        if found is not None:  # only now: a request refused before it left is shown again
+            searching.ROUNDS.end(found.id)
+        return Exchange(user=message_out(session, [user])[0], assistant=assistant_out)
+    finally:
+        if generation is not None:
+            generations.end(generation)  # ended already, unless it failed before the answer
 
 
 # ------------------------------------------------------------------ web search
@@ -2358,43 +2635,61 @@ def regenerate(
     if generations.busy():
         raise AppError("busy", 409)
     prepared = _prepared(conv, prepared_id, question.content, send_once)
-    results = _results_again(session, conv, info, last, search_id)
-    pick = prepared.pick if prepared is not None else None
-    made = _again_context(
-        session,
-        answers,
-        info,
-        conv,
-        earlier,
-        knowledge_ids,
-        last,
-        mode,
-        collection,
-        results,
-        pick,
-        own,
+    # An answer AIOS writes itself sends nothing, so no summary is made for it either (F8).
+    generation = (
+        None
+        if own is not None
+        else _summary_first(session, answers, generations, info, conv, last.id)
     )
-    made.searched = _searched(session, last, results)
-    producer, made_by = _producer(answers, info, made.plan)
-    _keep_previous_version(last)
-    assistant_out = _generate(
-        session,
-        answers,
-        generations,
-        made_by,
-        conv,
-        last,
-        made.context,
-        True,
-        (question.id, question.content),
-        send_once,
-        producer,
-        made,
-        prepared,
-    )
-    if search_id is not None:
-        searching.ROUNDS.end(search_id)
-    return Exchange(user=None, assistant=assistant_out)
+    try:
+        if _stopped_early(generation):  # the earlier answer stays as it was
+            kept = message_out(session, [last])[0]
+            assert generation is not None
+            generations.end(generation, kept)
+            return Exchange(user=None, assistant=kept)
+        where = "local" if own is not None else conv.current_provider
+        generation = generation or _begin(generations, conv, last.id, where)  # as in ``send``
+        results = _results_again(session, conv, info, last, search_id)
+        pick = prepared.pick if prepared is not None else None
+        made = _again_context(
+            session,
+            answers,
+            info,
+            conv,
+            earlier,
+            knowledge_ids,
+            last,
+            mode,
+            collection,
+            results,
+            pick,
+            own,
+        )
+        made.searched = _searched(session, last, results)
+        producer, made_by = _producer(answers, info, made.plan)
+        _keep_previous_version(last)
+        assistant_out = _generate(
+            session,
+            answers,
+            generations,
+            made_by,
+            conv,
+            last,
+            made.context,
+            True,
+            (question.id, question.content),
+            send_once,
+            producer,
+            made,
+            prepared,
+            generation,
+        )
+        if search_id is not None:
+            searching.ROUNDS.end(search_id)
+        return Exchange(user=None, assistant=assistant_out)
+    finally:
+        if generation is not None:
+            generations.end(generation)
 
 
 # ------------------------------------------------------------------ streaming
@@ -2463,8 +2758,9 @@ def _stream(
                 )
                 result = message_out(session, [assistant])[0]
                 session.commit()
-            _refresh_later(db.session, answers, generations, conversation_id, info)
-            _title_later(db.session, answers, generations, conversation_id)
+            _refresh_later(db.session, answers, generations, conversation_id, info, generation)
+            answered = Answered(provider, info.model_id, sent, content)
+            _title_later(db.session, answers, generations, conversation_id, answered, generation)
             data = {"assistant": result.model_dump(mode="json")}
             if status in ("partial", "error"):
                 events.put(("error", {"error": "answer_interrupted", **data}))
@@ -2494,6 +2790,12 @@ def _stream(
             yield _sse(*item)
 
     return frames()
+
+
+def _stopped_stream(started: dict[str, object], result: MessageOut) -> Iterator[str]:
+    """Stop was pressed while the summary was made, before the answer was asked for."""
+    yield _sse("started", started)
+    yield _sse("done", {"assistant": result.model_dump(mode="json")})
 
 
 def stream_send(
@@ -2529,36 +2831,61 @@ def stream_send(
         if generations.busy():
             raise AppError("busy", 409)
         prepared = _prepared(conv, prepared_id, clean, send_once)
-        user, assistant, made = _new_exchange(
-            session,
-            answers,
-            conv,
-            info,
-            clean,
-            knowledge_ids,
-            count,
-            mode,
-            collection,
-            attachment_ids=attachment_ids,
-            pick=prepared.pick if prepared is not None else None,
-            own=own,
+        answer_id = _new_id()
+        # An answer AIOS writes itself sends nothing, so no summary is made for it either (F8).
+        generation = (
+            None
+            if own is not None
+            else _summary_first(session, answers, generations, info, conv, answer_id)
         )
-        producer, info = _producer(answers, info, made.plan)
-        # Masked before anything is stored: if masking fails, nothing is kept or sent.
-        masking = _policy(
-            session, conv, answers, first=clean, send_once=send_once, made=made, prepared=prepared
-        )
-        provider = _where(conv, info)
-        sent, masked = _outgoing(answers, provider, made.context, masking)
-        _record_sent(session, conv, user.id, masked, masking)
-        assistant.status = "partial"  # what is left if the process stops mid-answer
-        generation = _begin(generations, conv, assistant.id, provider)
         try:
+            if _stopped_early(generation):
+                assert generation is not None
+                asked, stopped = _stopped_exchange(session, conv, info, clean, answer_id)
+                user_out, stopped_out = message_out(session, [asked, stopped])
+                generations.end(generation, stopped_out)
+                return _stopped_stream(
+                    {"user": user_out.model_dump(mode="json"), "assistant_id": answer_id},
+                    stopped_out,
+                )
+            where = "local" if own is not None else conv.current_provider
+            generation = generation or _begin(generations, conv, answer_id, where)  # as in ``send``
+            user, assistant, made = _new_exchange(
+                session,
+                answers,
+                conv,
+                info,
+                clean,
+                knowledge_ids,
+                count,
+                mode,
+                collection,
+                attachment_ids=attachment_ids,
+                pick=prepared.pick if prepared is not None else None,
+                own=own,
+                assistant_id=answer_id,
+            )
+            producer, info = _producer(answers, info, made.plan)
+            # Masked before anything is stored: if masking fails, nothing is kept or sent.
+            masking = _policy(
+                session,
+                conv,
+                answers,
+                first=clean,
+                send_once=send_once,
+                made=made,
+                prepared=prepared,
+            )
+            provider = _where(conv, info)
+            sent, masked = _outgoing(answers, provider, made.context, masking)
+            _record_sent(session, conv, user.id, masked, masking)
+            assistant.status = "partial"  # what is left if the process stops mid-answer
             session.commit()
             user_out = message_out(session, [user])[0]
             knowledge_started = _knowledge_started(session, assistant)
-        except Exception:
-            generations.end(generation)
+        except BaseException:
+            if generation is not None:
+                generations.end(generation)
             raise
     started: dict[str, object] = {
         "user": user_out.model_dump(mode="json"),
@@ -2613,46 +2940,59 @@ def stream_regenerate(
         if generations.busy():
             raise AppError("busy", 409)
         prepared = _prepared(conv, prepared_id, question.content, send_once)
-        results = _results_again(session, conv, info, last, search_id)
-        pick = prepared.pick if prepared is not None else None
-        made = _again_context(
-            session,
-            answers,
-            info,
-            conv,
-            earlier,
-            knowledge_ids,
-            last,
-            mode,
-            collection,
-            results,
-            pick,
-            own,
+        # An answer AIOS writes itself sends nothing, so no summary is made for it either (F8).
+        generation = (
+            None
+            if own is not None
+            else _summary_first(session, answers, generations, info, conv, last.id)
         )
-        made.searched = _searched(session, last, results)
-        producer, info = _producer(answers, info, made.plan)
-        masking = _policy(
-            session,
-            conv,
-            answers,
-            first=question.content,
-            send_once=send_once,
-            made=made,
-            prepared=prepared,
-        )
-        provider = _where(conv, info)
-        sent, masked = _outgoing(answers, provider, made.context, masking)
-        _record_sent(session, conv, question.id, masked, masking)
-        if search_id is not None:
-            searching.ROUNDS.end(search_id)
-        generation = _begin(generations, conv, last.id, provider)
         try:
+            if _stopped_early(generation):  # the earlier answer stays as it was
+                assert generation is not None
+                kept = message_out(session, [last])[0]
+                generations.end(generation, kept)
+                return _stopped_stream({"user": None, "assistant_id": last.id}, kept)
+            where = "local" if own is not None else conv.current_provider
+            generation = generation or _begin(generations, conv, last.id, where)  # as in ``send``
+            results = _results_again(session, conv, info, last, search_id)
+            pick = prepared.pick if prepared is not None else None
+            made = _again_context(
+                session,
+                answers,
+                info,
+                conv,
+                earlier,
+                knowledge_ids,
+                last,
+                mode,
+                collection,
+                results,
+                pick,
+                own,
+            )
+            made.searched = _searched(session, last, results)
+            producer, info = _producer(answers, info, made.plan)
+            masking = _policy(
+                session,
+                conv,
+                answers,
+                first=question.content,
+                send_once=send_once,
+                made=made,
+                prepared=prepared,
+            )
+            provider = _where(conv, info)
+            sent, masked = _outgoing(answers, provider, made.context, masking)
+            _record_sent(session, conv, question.id, masked, masking)
+            if search_id is not None:
+                searching.ROUNDS.end(search_id)
             _keep_previous_version(last)
             last.content, last.status = "", "partial"
             session.commit()
             knowledge_started = _knowledge_started(session, last)
-        except Exception:
-            generations.end(generation)
+        except BaseException:
+            if generation is not None:
+                generations.end(generation)
             raise
         assistant_id = last.id
     return _stream(

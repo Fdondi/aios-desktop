@@ -15,6 +15,7 @@ from tests.test_prompt_masking import _conversation, _on_claude, keystore, resou
 
 from aios_backend.apps.chat import documents as local_documents
 from aios_backend.apps.chat import linked_documents, searching
+from aios_backend.apps.chat import service as chat_service
 from aios_backend.library import door
 from aios_backend.privacy import documents, rules
 from aios_backend.websearch.client import Page
@@ -25,6 +26,7 @@ from db.models import (
     KnowledgeScope,
     MaskingPart,
     MaskingRecord,
+    Message,
     Project,
     Summary,
     WebSearch,
@@ -522,6 +524,26 @@ def test_ac_DM_F8_a_question_about_the_library_is_answered_here(
     assert question in request(answers) and local_documents.ANSWERED_HERE in request(answers)
     assert answer["content"] not in [m["content"] for m in answers.calls[-1]["messages"]]
     assert "lease" not in request(answers)
+
+
+@pytest.mark.parametrize("path", ["messages", "messages/stream"])
+def test_ac_DM_F8_answered_here_with_a_summary_due_nothing_goes(
+    api: TestClient,
+    conv: str,
+    tmp_path: Path,
+    answers: FakeAnswers,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    """A summary due before the answer would be made by the linked model: an answer AIOS writes
+    itself sends nothing at all, so no summary either."""
+    lease(api, tmp_path)
+    older = [Message(id="m", role="user", content="Earlier words", status="complete")]
+    monkeypatch.setattr(chat_service, "_summary_due", lambda *_a, **_k: (None, older))
+    body = {"text": LIBRARY[0], "knowledge_mode": "auto"}
+    done = api.post(f"/conversations/{conv}/{path}", json=body)
+    assert done.status_code == 200, done.text
+    assert answers.calls == []
 
 
 @pytest.mark.parametrize(

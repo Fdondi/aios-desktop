@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { Check, Copy } from 'lucide-react'
 
 /**
@@ -161,6 +162,47 @@ async function copyPicture(svg: SVGSVGElement): Promise<void> {
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('no_picture')
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+}
+
+/** A chart as a picture for a Word file (Documents as output, B13): the same drawing as on
+ * screen, PNG in base64. Null when it cannot be drawn here. */
+export async function chartPicture(spec: ChartSpec): Promise<string | null> {
+  try {
+    const colors = palette()
+    const ink = colors[5]!
+    const xml = renderToStaticMarkup(
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${W} ${H}`} width={W} height={H} fontFamily="Arial, sans-serif">
+        <rect width={W} height={H} fill="#ffffff" />
+        {spec.title && (
+          <text x={W / 2} y={24} textAnchor="middle" fontSize={15} fontWeight={600} fill={ink}>
+            {spec.title}
+          </text>
+        )}
+        <Plot spec={spec} colors={colors} ink={ink} soft="rgba(0,0,0,0.08)" />
+      </svg>,
+    )
+    const img = new Image()
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = W * 2
+    canvas.height = H * 2
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const url = canvas.toDataURL('image/png')
+    return url.startsWith('data:image/png;base64,') ? url.slice('data:image/png;base64,'.length) : null
+  } catch {
+    return null
+  }
+}
+
+/** Every chart in a text the backend will draw, in order, as pictures (B13). */
+export async function chartPictures(text: string): Promise<Array<string | null>> {
+  const specs = [...text.matchAll(/```chart[^\n]*\n([\s\S]*?)```/g)].map((m) => parseChart(m[1] ?? '')).filter((s): s is ChartSpec => s !== null)
+  return Promise.all(specs.slice(0, 40).map(chartPicture))
 }
 
 export function ChartBlock({ spec }: { spec: ChartSpec }) {

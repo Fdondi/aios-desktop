@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { Highlight, type PrismTheme } from 'prism-react-renderer'
 import { Check, Copy, ExternalLink } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { isFigure, plainText } from '@/lib/figures'
 import { useCopy } from '@/components/ui/layout'
 import { ConfirmDialog } from '@/components/ui/overlays'
 import { inElectron, openExternal } from '@/bridge'
@@ -126,7 +127,7 @@ export function Markdown({ content, className }: { content: string; className?: 
             </div>
           ),
           th: ({ children }) => <th className="border-b border-line bg-paper px-3 py-1.5 text-left text-xs font-semibold text-ink-soft">{children}</th>,
-          td: ({ children }) => <td className="border-b border-line-soft px-3 py-1.5 align-top last:border-b-0">{children}</td>,
+          td: ({ children }) => <td data-figure={isFigure(plainText(children)) || undefined} className="border-b border-line-soft px-3 py-1.5 align-top last:border-b-0">{children}</td>,
           blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-green/50 pl-3.5 text-ink-soft [&>p]:my-1.5">{children}</blockquote>,
           hr: () => <hr className="my-4 border-line-soft" />,
           input: ({ checked }) => <span className={cn('mr-1.5 inline-flex size-3.5 translate-y-0.5 items-center justify-center rounded-xs border', checked ? 'border-green bg-green text-white' : 'border-line-strong bg-white')}>{checked && <Check className="size-2.5" strokeWidth={3} />}</span>,

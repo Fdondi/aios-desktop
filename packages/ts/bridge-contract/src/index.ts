@@ -1079,6 +1079,14 @@ export const Message = z.object({
   /** Files in a conversation v1.0: on a question, the files it was asked with (F7) and what the
    * answer was given from each (F8). A file removed since has no id (C19). */
   files: z.array(z.lazy(() => MessageFile)).optional(),
+  /** Documents as output v1.0: a card or change line about a document (F6, F10) and the version
+   * it is about; an earlier one folds to one line (F11). */
+  document_id: z.string().nullable().optional(),
+  document_version: z.number().int().nullable().optional(),
+  /** The line a deleted document leaves, without its title (R13). */
+  document_deleted: z.boolean().optional(),
+  /** A request started with Create a document (F3): "Asked for: Presentation". */
+  asked_for: z.enum(["document", "workbook", "presentation"]).nullable().optional(),
 });
 export type Message = z.infer<typeof Message>;
 
@@ -1116,6 +1124,219 @@ export type RefusedFile = z.infer<typeof RefusedFile>;
 export const AddedChatFiles = z.object({ files: z.array(ChatFile), refused: z.array(RefusedFile) });
 export type AddedChatFiles = z.infer<typeof AddedChatFiles>;
 export const AttachmentIds = z.array(z.string().min(1).max(64)).max(10).optional();
+
+/* ---------------------------------------------------------------- documents as output */
+/** Documents as output v1.0. "document": Word, PDF or an Excel workbook; "presentation": slides. */
+export const DocumentKind = z.enum(["document", "presentation"]);
+export type DocumentKind = z.infer<typeof DocumentKind>;
+export const DocumentFileType = z.enum(["docx", "pdf", "xlsx", "pptx"]);
+export type DocumentFileType = z.infer<typeof DocumentFileType>;
+export const DocumentStatus = z.enum(["plan", "writing", "stopped", "done", "failed"]);
+export type DocumentStatus = z.infer<typeof DocumentStatus>;
+/** What Create a document offers (F3). */
+export const DocumentPick = z.enum(["document", "workbook", "presentation"]);
+export type DocumentPick = z.infer<typeof DocumentPick>;
+
+export const DocumentPlanItem = z.object({ title: z.string(), note: z.string() });
+export type DocumentPlanItem = z.infer<typeof DocumentPlanItem>;
+
+/** What the card says it was written from and what was left out (F13, R14): counts, and figures
+ * kept as text (C2) or not found in the material (R14), each with its section. */
+export const DocumentLeftOut = z.object({
+  library_documents: z.number().int(),
+  library_read_in_full: z.boolean(),
+  web_pages: z.number().int(),
+  pictures: z.number().int(),
+  tables_too_wide: z.number().int(),
+  figures_as_text: z.number().int(),
+  figures_as_text_examples: z.array(z.string()),
+  figures_not_found: z.array(z.object({ figure: z.string(), section: z.string() })),
+  details_hidden: z.number().int(),
+});
+export type DocumentLeftOut = z.infer<typeof DocumentLeftOut>;
+
+/** What a version changed (F10, F11); null for the first version, from the plan. */
+export const DocumentChanged = z.object({
+  op: z.enum(["change", "add", "remove", "all"]),
+  sections: z.array(z.object({ number: z.number().int(), title: z.string() })),
+});
+export type DocumentChanged = z.infer<typeof DocumentChanged>;
+
+export const DocumentVersion = z.object({
+  number: z.number().int(),
+  created_at: z.string(),
+  changed: DocumentChanged.nullable().optional(),
+});
+export type DocumentVersion = z.infer<typeof DocumentVersion>;
+
+/** A document the AI wrote in a conversation (F6): kept encrypted in AIOS until a copy is saved. */
+export const WrittenDocument = z.object({
+  id: z.string(),
+  conversation_id: z.string(),
+  conversation_title: z.string(),
+  message_id: z.string().nullable(),
+  kind: DocumentKind,
+  file_type: DocumentFileType,
+  title: z.string(),
+  status: DocumentStatus,
+  version: z.number().int(),
+  /** Sections, or slides for a presentation. */
+  sections: z.number().int(),
+  written: z.number().int(),
+  pages: z.number().int(),
+  plan: z.array(DocumentPlanItem),
+  left_out: DocumentLeftOut,
+  versions: z.array(DocumentVersion),
+  created_at: z.string(),
+  updated_at: z.string(),
+  audience: z.string().nullable().optional(),
+  language: z.string().nullable().optional(),
+  provider: z.string().nullable().optional(),
+  model_id: z.string().nullable().optional(),
+  from_knowledge: z.boolean().optional(),
+  from_document: z.object({ id: z.string(), title: z.string(), version: z.number().int() }).nullable().optional(),
+  plan_details_hidden: z.number().int().optional(),
+  plan_library_documents: z.number().int().optional(),
+  /** The library documents the plan was made from, by name, for its card (F4). */
+  plan_library_names: z.array(z.string()).optional(),
+  workbook: z.object({ tables: z.number().int(), rows: z.number().int(), sheets: z.number().int() }).nullable().optional(),
+  project_id: z.string().nullable().optional(),
+});
+export type WrittenDocument = z.infer<typeof WrittenDocument>;
+
+export const DocumentSheetCell = z.object({
+  text: z.string(),
+  kind: z.enum(["header", "number", "percent", "text", "kept"]),
+});
+export type DocumentSheetCell = z.infer<typeof DocumentSheetCell>;
+
+/** One version of a document for its view (F7): sections as Markdown, sources, and a workbook's
+ * sheets as the file has them. */
+export const DocumentContent = z.object({
+  document_id: z.string(),
+  number: z.number().int(),
+  title: z.string(),
+  kind: DocumentKind,
+  language: z.string().nullable(),
+  sections: z.array(z.object({ title: z.string(), text: z.string() })),
+  sources: z.array(z.object({ title: z.string(), place: z.string().nullable(), url: z.string().nullable() })),
+  left_out: DocumentLeftOut,
+  audience: z.string().nullable().optional(),
+  created_at: z.string().nullable().optional(),
+  plan: z.array(DocumentPlanItem).optional(),
+  status: DocumentStatus.optional(),
+  sheets: z
+    .array(z.object({ name: z.string(), rows: z.array(z.array(DocumentSheetCell)), chart: z.boolean() }))
+    .optional(),
+});
+export type DocumentContent = z.infer<typeof DocumentContent>;
+
+/** While a document is written (F5): the part's text so far, from memory only. */
+export const DocumentProgress = z.object({
+  document_id: z.string(),
+  status: DocumentStatus,
+  active: z.boolean(),
+  phase: z.enum(["waiting", "preparing", "streaming"]).nullable(),
+  text: z.string(),
+  /** A change (F10): the parts being written again, and the number of the one written now. */
+  changing: DocumentChanged.nullable().optional(),
+  section: z.number().int().nullable().optional(),
+});
+export type DocumentProgress = z.infer<typeof DocumentProgress>;
+
+/** The word rule (B7): a request for a document, a change to one, or an ordinary message. */
+export const DocumentIntent = z.object({
+  action: z.enum(["create", "change"]).nullable(),
+  kind: DocumentKind.nullable().optional(),
+  file_type: DocumentFileType.nullable().optional(),
+  document_id: z.string().nullable().optional(),
+});
+export type DocumentIntent = z.infer<typeof DocumentIntent>;
+
+export const DocumentPlanInput = z.object({
+  text: z.string().min(1).max(200_000),
+  kind: DocumentKind.optional(),
+  file_type: DocumentFileType.optional(),
+  allowed: z.boolean().optional(),
+  send_once: z.array(z.string()).max(200).optional(),
+  knowledge_ids: z.array(z.string().min(1).max(64)).max(50).optional(),
+  knowledge_mode: z.enum(["off", "auto", "chosen"]).optional(),
+  attachment_ids: z.array(z.string().min(1).max(64)).max(10).optional(),
+  local: z.boolean().optional(),
+  asked_for: DocumentPick.optional(),
+});
+export type DocumentPlanInput = z.infer<typeof DocumentPlanInput>;
+
+/** The plan, or ``wanted`` false when no file is wanted (B9): then the message is answered. */
+export const DocumentPlanResult = z.object({
+  wanted: z.boolean(),
+  document_id: z.string().nullable(),
+  message_id: z.string().nullable(),
+  short: z.boolean(),
+});
+export type DocumentPlanResult = z.infer<typeof DocumentPlanResult>;
+
+export const DocumentPlanUpdate = z.object({
+  title: z.string().min(1).max(120),
+  items: z.array(z.object({ title: z.string().min(1).max(100), note: z.string().max(200) })).min(1).max(40),
+});
+export type DocumentPlanUpdate = z.infer<typeof DocumentPlanUpdate>;
+
+/** Allow once for a document (R4): the requests and their cost together; without a plan, the
+ * range for the fewest and the most sections AIOS proposes. */
+export const DocumentEstimate = z.object({
+  requests: z.number().int(),
+  tokens_in: z.number().int(),
+  tokens_out: z.number().int(),
+  cost: z.number().nullable(),
+  sections_low: z.number().int().nullable().optional(),
+  sections_high: z.number().int().nullable().optional(),
+  cost_low: z.number().nullable().optional(),
+  cost_high: z.number().nullable().optional(),
+});
+export type DocumentEstimate = z.infer<typeof DocumentEstimate>;
+
+/** How writing or a change ended (F5, C11, C14): the last event of the stream. */
+export const DocumentRun = z.object({
+  status: z.enum(["done", "stopped", "failed"]),
+  /** Why it stopped: resource_limit_reached, document_interrupted, or a backend code. */
+  error: z.string().nullable(),
+  version: z.number().int().nullable(),
+});
+export type DocumentRun = z.infer<typeof DocumentRun>;
+
+/** What the save window offers (B14, C1, C19). */
+export const DocumentSaveTarget = z.object({
+  file_name: z.string(),
+  file_types: z.array(DocumentFileType),
+  restricted: z.boolean(),
+});
+export type DocumentSaveTarget = z.infer<typeof DocumentSaveTarget>;
+
+/** A copy written where the person chose (F9): from now on it is outside AIOS. */
+export const DocumentSaved = z.object({
+  path: z.string(),
+  folder: z.string(),
+  file_name: z.string(),
+  size_bytes: z.number().int(),
+  file_type: DocumentFileType,
+  left_out: DocumentLeftOut,
+});
+export type DocumentSaved = z.infer<typeof DocumentSaved>;
+
+/** Save as or Save a copy. ``html``: the printable view the window drew, for a PDF (B5); Electron
+ * main prints it with scripts off and no network. ``confirmed``: a Restricted project (C19). */
+export const DocumentSaveInput = z.object({
+  file_type: DocumentFileType,
+  version: z.number().int().positive().optional(),
+  confirmed: z.boolean().optional(),
+  html: z.string().max(20_000_000).optional(),
+  file_name: z.string().max(200).optional(),
+  /** The charts as the window draws them, PNG in base64, in their order in the text (B13): a
+   * Word file shows them as pictures. Null for one that could not be drawn. */
+  chart_pictures: z.array(z.string().max(4_000_000).nullable()).max(40).optional(),
+});
+export type DocumentSaveInput = z.infer<typeof DocumentSaveInput>;
 
 /** The searches the conversation's model suggests for a question, to check before any is sent. */
 export const SearchSuggestion = z.object({
@@ -1655,7 +1876,13 @@ export const MediaSaved = z.object({ path: z.string(), size_bytes: z.number().in
 export type MediaSaved = z.infer<typeof MediaSaved>;
 
 /* ------------------------------------------------------------------ bridge */
+/** The argument Electron main gives the preload with the platform id (`--aios-platform=linux`). */
+export const PLATFORM_ARG = "--aios-platform=";
+
 export interface AiosBridge {
+  /** The platform id of this installation, the same as the desktop and Python platform layers
+   * ("windows", "linux"). The UI picks its OS wording with it. Absent in the browser preview. */
+  readonly platform?: string;
   system: {
     health(): Promise<Health>;
     status(): Promise<SystemStatus>;
@@ -1874,6 +2101,41 @@ export interface AiosBridge {
     remove(conversationId: string, fileId: string): Promise<void>;
     /** Also keep in My secure knowledge (F10): the library's own add, into Added one by one. */
     keep(conversationId: string, fileId: string): Promise<ChatFile>;
+  };
+  /** Documents as output v1.0: Save as under an answer (no AI), and documents the AI plans and
+   * writes in a conversation, kept encrypted in AIOS until a copy is saved (D1, D5). The save
+   * window and printing a PDF run in Electron main; the window never names a path (R7, B14). */
+  documents: {
+    list(conversationId: string): Promise<WrittenDocument[]>;
+    /** The Documents tab of a project (F14), newest first. */
+    forProject(projectId: string): Promise<WrittenDocument[]>;
+    get(id: string): Promise<WrittenDocument>;
+    content(id: string, version?: number): Promise<DocumentContent>;
+    progress(id: string): Promise<DocumentProgress>;
+    /** The word rule (B7): does this message ask for a document, or a change to one? */
+    intent(conversationId: string, text: string): Promise<DocumentIntent>;
+    /** The plan (F4, B9); nothing is written yet. */
+    plan(conversationId: string, input: DocumentPlanInput): Promise<DocumentPlanResult>;
+    /** Allow once for a document (R4). ``sections``: the plan's; none for the range. */
+    estimate(conversationId: string, kind: DocumentKind, sections?: number): Promise<DocumentEstimate>;
+    /** Change the plan before Write (F4). */
+    updatePlan(id: string, plan: DocumentPlanUpdate): Promise<void>;
+    /** Write, or Continue after Stop (F5, C11): resolves when it ends. */
+    write(id: string, allowed?: boolean, sendOnce?: string[]): Promise<DocumentRun>;
+    /** A change by asking (F10): only that part is written again; a new version is kept. */
+    change(id: string, text: string, allowed?: boolean, sendOnce?: string[]): Promise<DocumentRun>;
+    /** Stop: what is finished is kept, marked Not finished (C11). */
+    stop(id: string): Promise<void>;
+    /** Deletes the document and all its versions (F11, R13). Saved copies are not touched. */
+    remove(id: string): Promise<void>;
+    saveTarget(id: string): Promise<DocumentSaveTarget>;
+    answerSaveTarget(messageId: string): Promise<DocumentSaveTarget>;
+    /** Save a copy (F8): the system save window, then the file. Null when cancelled. */
+    saveCopy(id: string, input: DocumentSaveInput): Promise<DocumentSaved | null>;
+    /** Save as under an answer (F1): no AI, nothing sent. Null when cancelled. */
+    saveAnswer(messageId: string, input: DocumentSaveInput): Promise<DocumentSaved | null>;
+    /** Show in folder (F9): only a copy saved in this session. */
+    showInFolder(path: string): Promise<void>;
   };
   /** My secure knowledge: documents copied into the encrypted store and read so the AI can use them. */
   knowledge: {

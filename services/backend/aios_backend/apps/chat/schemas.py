@@ -129,6 +129,14 @@ class MessageOut(BaseModel):
     # each, what the answer was given (F8): "Read in full", "pages 7, 8 and 12 of 42", "" when
     # it was not used. A file removed since keeps its name, without its id (C19).
     files: list["MessageFileOut"] = Field(default_factory=list)
+    # Documents as output v1.0 (F6): the document whose card this answer shows.
+    document_id: str | None = None
+    # The version a card or a change line is about (F10, F11): an earlier one folds to one line.
+    document_version: int | None = None
+    # A document line left after the document was deleted (R13): no title, no text.
+    document_deleted: bool = False
+    # A request started with Create a document (F3): the kind picked, "Asked for: Presentation".
+    asked_for: Literal["document", "workbook", "presentation"] | None = None
 
 
 class MessageFileOut(BaseModel):
@@ -488,3 +496,97 @@ class CheckOut(BaseModel):
     total: int
     findings: list[FindingOut]
     result: str  # one list, put together by code, with the file of each line
+
+
+# ------------------------------------------------------------------ Documents as output v1.0
+DocumentKindIn = Literal["document", "presentation"]
+DocumentFileType = Literal["docx", "pdf", "xlsx", "pptx"]
+
+
+class DocumentIntentIn(BaseModel):
+    text: str = Field(min_length=1, max_length=200_000)
+
+
+class DocumentIntentOut(BaseModel):
+    """What the word rule found in a message (B7): a request for a document ("create"), a change
+    to one in this conversation ("change", F10, C17), or nothing (an ordinary message)."""
+
+    action: Literal["create", "change"] | None
+    kind: DocumentKindIn | None = None
+    file_type: DocumentFileType | None = None
+    document_id: str | None = None
+
+
+class DocumentPlanIn(BaseModel):
+    """Ask for a document (F2, F3): the request, and with Create a document the kind and file
+    type picked first. The same choices as a message: Allow once, what to send as it is, the
+    library documents and the files of the conversation. ``local``: write it on this computer
+    (C15, from My secure knowledge)."""
+
+    text: str = Field(min_length=1, max_length=200_000)
+    kind: DocumentKindIn | None = None
+    file_type: DocumentFileType | None = None
+    allowed: bool = False
+    send_once: list[str] | None = Field(default=None, max_length=200)
+    knowledge_ids: list[str] | None = Field(default=None, max_length=50)
+    knowledge_mode: Literal["off", "auto", "chosen"] | None = None
+    attachment_ids: list[str] | None = Field(default=None, max_length=10)
+    local: bool = False
+    # Started with Create a document (F3): what was picked, shown under the message.
+    asked_for: Literal["document", "workbook", "presentation"] | None = None
+
+
+class DocumentPlanOut(BaseModel):
+    """The plan (F4), or ``wanted`` false when the model says no file is wanted (B9): then the
+    message is answered as usual. ``short``: up to one page, written at once without a plan."""
+
+    wanted: bool
+    document_id: str | None = None
+    message_id: str | None = None
+    short: bool = False
+
+
+class PlanItemIn(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    note: str = Field(default="", max_length=200)
+
+
+class DocumentPlanUpdateIn(BaseModel):
+    """The plan as the person changed it (F4): renamed, reordered, added to or cut."""
+
+    title: str = Field(min_length=1, max_length=120)
+    items: list[PlanItemIn] = Field(min_length=1, max_length=40)
+
+
+class DocumentWriteIn(BaseModel):
+    allowed: bool = False
+    send_once: list[str] | None = Field(default=None, max_length=200)
+
+
+class DocumentChangeIn(BaseModel):
+    """A change by asking (F10): "Make section 2 shorter"."""
+
+    text: str = Field(min_length=1, max_length=200_000)
+    allowed: bool = False
+    send_once: list[str] | None = Field(default=None, max_length=200)
+
+
+class DocumentEstimateIn(BaseModel):
+    kind: DocumentKindIn = "document"
+    sections: int | None = Field(default=None, ge=1, le=40)
+    text: str = Field(default="", max_length=200_000)
+
+
+class DocumentEstimateOut(BaseModel):
+    """What Allow once shows for a document (R4): how many requests and their estimated cost
+    together. ``cost`` is None without a list price."""
+
+    requests: int
+    tokens_in: int
+    tokens_out: int
+    cost: float | None
+    # Without a plan yet (R4): the range for the fewest and the most sections AIOS proposes.
+    sections_low: int | None = None
+    sections_high: int | None = None
+    cost_low: float | None = None
+    cost_high: float | None = None

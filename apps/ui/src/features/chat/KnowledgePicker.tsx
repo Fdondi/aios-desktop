@@ -119,7 +119,7 @@ export function KnowledgeButton({ conversationId, disabled, onCompanyServer }: {
           )}
         >
           <LibraryBig className="size-3.5 shrink-0" />
-          <span className="hidden sm:inline">Use my knowledge</span>
+          <span className="sr-only @[560px]:not-sr-only">Use my knowledge</span>
           {!onCompanyServer && modeLabel && <span className={cn('text-2xs font-semibold leading-none', mode === 'auto' ? 'text-green-dark' : 'text-ink-50')}>{modeLabel}</span>}
           {count > 0 && <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-green px-1 text-2xs font-semibold leading-none text-white tabular">{count}</span>}
         </button>

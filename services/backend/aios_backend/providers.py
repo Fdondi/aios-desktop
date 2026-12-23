@@ -120,18 +120,40 @@ class ProviderRouter:
         prepare = getattr(self._sources.get(provider), "prepare", None)
         return list(prepare(provider, messages)) if callable(prepare) else list(messages)
 
-    def answer(self, provider: str, model_id: str, messages: list[dict[str, str]]) -> Streamed:
+    # Chat may pass a JSON schema for a plan (Documents as output B9); the gateway gives it to the
+    # model on this computer only.
+    shapes_json = True
+
+    def answer(
+        self,
+        provider: str,
+        model_id: str,
+        messages: list[dict[str, str]],
+        json_schema: dict[str, object] | None = None,
+    ) -> Streamed:
         """Answer text in chunks; ``usage`` holds the provider's token counts once it is done."""
         if provider not in self._sources:
             raise NoModel
         out = Streamed()
-        out._chunks = self._chunks(provider, model_id, messages, out)
+        out._chunks = self._chunks(provider, model_id, messages, out, json_schema)
         return out
 
     def _chunks(
-        self, provider: str, model_id: str, messages: list[dict[str, str]], out: Streamed
+        self,
+        provider: str,
+        model_id: str,
+        messages: list[dict[str, str]],
+        out: Streamed,
+        json_schema: dict[str, object] | None = None,
     ) -> Iterator[str]:
-        body = {"model": model_id, "messages": messages, "stream": True, "provider": provider}
+        body: dict[str, object] = {
+            "model": model_id,
+            "messages": messages,
+            "stream": True,
+            "provider": provider,
+        }
+        if json_schema is not None and provider == "local":
+            body["json_schema"] = json_schema
         headers = {"Authorization": f"Bearer {derive(GATEWAY_PURPOSE)}"}
         client = self._shared() if self._shared else _new_client()
         if not self._shared:

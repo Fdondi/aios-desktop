@@ -27,6 +27,7 @@ import type { Conversation, EvidenceEvent, Message, Project } from "@/lib/types"
 import { kindOf, unreadableReason } from "@/data/knowledge";
 import { pickAnswer } from "./answers";
 import { SimNetwork } from "./networkSecurity";
+import { simDocuments } from "./documents";
 import { SIM_SEARCH_SERVICES } from "./searchServices";
 import { SIM_CATALOGUE, SIM_HARDWARE } from "./catalogue";
 import {
@@ -1118,6 +1119,16 @@ export const simBridge: AiosBridge = {
     history: async () => simNetwork.history(),
   },
   // Files in a conversation (sim): kept in memory, read after a moment like the backend's queue.
+  documents: simDocuments({
+    messages: () => state.messages,
+    conversation,
+    reply: (c, text) => answer(c, text, false),
+    newId,
+    record,
+    fail,
+    wait,
+    restricted: (conversationId) => conversation(conversationId).classification_effective === "restricted",
+  }),
   attachments: {
     list: async (conversationId) => simFiles(conversationId).map((f) => ({ ...f })),
     pick: async (conversationId) => simAddFiles(conversationId, [{ name: "Supply contract.pdf", size: 420_000 }]),

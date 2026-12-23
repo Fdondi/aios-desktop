@@ -111,7 +111,8 @@ describe('the message box when sending', () => {
     const box = type('hi how are you')
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     // false: not opened on Review; 'auto': Use my knowledge is on Auto unless changed (whole-library F1)
-    expect(send).toHaveBeenCalledWith('c1', 'hi how are you', [], false, 'auto', [])
+    // A quick check first: is this a request for a document (Documents as output, B7)? It is not.
+    await waitFor(() => expect(send).toHaveBeenCalledWith('c1', 'hi how are you', [], false, 'auto', []))
     expect(box.value).toBe('') // the answer is still being written
     finish({ ok: true })
     await waitFor(() => expect(box.value).toBe(''))
@@ -122,13 +123,13 @@ describe('the message box when sending', () => {
     useKnowledgeUse.getState().setMode('c1', 'off')
     type('hello there')
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-    expect(send).toHaveBeenLastCalledWith('c1', 'hello there', [], false, 'off', [])
+    await waitFor(() => expect(send).toHaveBeenLastCalledWith('c1', 'hello there', [], false, 'off', []))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
     useKnowledgeUse.getState().setMode('c1', 'chosen')
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'and now' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     // no document is ready in this test, so none is sent; the setting still goes with it
-    expect(send).toHaveBeenLastCalledWith('c1', 'and now', [], false, 'chosen', [])
+    await waitFor(() => expect(send).toHaveBeenLastCalledWith('c1', 'and now', [], false, 'chosen', []))
     useKnowledgeUse.setState({ mode: {}, chosen: {} })
   })
 
@@ -144,6 +145,8 @@ describe('the message box when sending', () => {
     const box = type('hi how are you')
     fireEvent.keyDown(box, { key: 'Enter' })
     fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    await new Promise((r) => setTimeout(r, 50))
     expect(send).toHaveBeenCalledTimes(1)
   })
 })
@@ -274,7 +277,7 @@ describe('Files in a conversation in the message box', () => {
     await screen.findByLabelText('Supply contract.pdf, PDF · 42 pages, Ready')
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'What is the notice period?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-    expect(send).toHaveBeenLastCalledWith('c1', 'What is the notice period?', [], false, 'auto', ['f1'])
+    await waitFor(() => expect(send).toHaveBeenLastCalledWith('c1', 'What is the notice period?', [], false, 'auto', ['f1']))
   })
 
   it('c1: Send waits while a file is Reading, names it, and goes once it is read', async () => {

@@ -527,7 +527,7 @@ export const api = {
         searchId = searched.searchId ?? undefined
         if (searched.held?.length && toResource && !here) return afterHeld(searched.held, searchId)
       }
-      const endLive = watchAnswer(id, null)
+      const endLive = watchAnswer(id, null, true)
       try {
         const exchange =
           searchId || answer.preparedId
@@ -553,6 +553,7 @@ export const api = {
           await loadMessages(id).catch(() => undefined)
           return api.conversations.regenerate(id, knowledgeIds, mode, { why: messageFor(err), searchId })
         } else {
+          await loadMessages(id).catch(() => undefined) // the earlier answer, cleared when asked again
           reportFailure(err, 'Not asked again')
         }
       }

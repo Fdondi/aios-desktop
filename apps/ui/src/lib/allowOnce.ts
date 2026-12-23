@@ -13,7 +13,7 @@
  * sent. "Answer on this computer" (``here``) asks the local AI instead. A question about the
  * library itself is answered by AIOS on this computer (``own``), so nothing is asked.
  */
-import type { KnowledgeMode, MaskPreview } from '@aios/bridge-contract'
+import type { DocumentEstimate, DocumentKind, KnowledgeMode, MaskPreview } from '@aios/bridge-contract'
 import { errorCode } from '@aios/bridge-contract'
 import { bridge } from '@/bridge'
 import { useStore } from './store'
@@ -59,6 +59,15 @@ export interface AllowOnceQuestion {
   view: 'ask' | 'review'
   /** Why it is asked again. */
   why?: string
+  /** Documents as output (R4): a document is several requests, asked for together. */
+  document?: DocumentAsk | null
+}
+
+export interface DocumentAsk {
+  kind: DocumentKind
+  estimate: DocumentEstimate | null
+  /** The plan's sections; null before there is a plan (the range is shown). */
+  sections: number | null
 }
 
 let pending: ((answer: AllowOnceAnswer) => void) | null = null
@@ -80,14 +89,14 @@ export async function maskPreview(conversationId: string, again: boolean, text: 
 }
 
 /** Ask the person; resolves with "Allow once" or "Stay on this computer", or "failed". */
-export async function askAllowOnce(conversationId: string, again = false, text: string | null = null, review = false, documents: QuestionDocuments = { ids: [] }, why?: string): Promise<AllowOnceAnswer | 'failed'> {
+export async function askAllowOnce(conversationId: string, again = false, text: string | null = null, review = false, documents: QuestionDocuments = { ids: [] }, why?: string, document: DocumentAsk | null = null): Promise<AllowOnceAnswer | 'failed'> {
   pending?.({ allowed: false, sendOnce: [] }) // an older question that was never answered counts as no
   pending = null
   const preview = await maskPreview(conversationId, again, text, [], documents)
   if (preview === 'failed') return 'failed'
   if (preview?.here) return { allowed: false, sendOnce: [], own: true }
   const shown = preview?.applies ? preview : null
-  useStore.setState({ allowOnce: { conversation_id: conversationId, again, text, documents, preview: shown, sendOnce: [], view: review && shown ? 'review' : 'ask', why } })
+  useStore.setState({ allowOnce: { conversation_id: conversationId, again, text, documents, preview: shown, sendOnce: [], view: review && shown ? 'review' : 'ask', why, document } })
   return new Promise((resolve) => {
     pending = resolve
   })
