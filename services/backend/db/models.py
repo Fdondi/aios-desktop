@@ -269,6 +269,17 @@ class KnowledgeDoc(Timestamps, Base):
     """
 
     __tablename__ = "knowledge_docs"
+    # Every question reads the catalogue (search.catalogue_docs) and the door (door.may_leave)
+    # over all documents. Their columns come after ``text`` and ``data`` in a row, so without
+    # this index SQLite reads and decrypts every document to reach them (measured: 1.3 s for
+    # 600 MB of documents, 0.08 s with it). A column they read goes in here too.
+    __table_args__ = (
+        Index(
+            "ix_knowledge_docs_catalogue",
+            *("status", "collection", "id", "name", "group_key", "version", "doc_date"),
+            *("file_date", "detector", "kept", "held", "released"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(ID, primary_key=True)
     name: Mapped[str] = mapped_column(String(260))

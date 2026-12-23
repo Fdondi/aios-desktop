@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from tests.conftest import FakeAnswers
 from tests.test_document_finds import HANDOVER, LETTER, added, names, switch
 from tests.test_prompt_masking import _conversation, _on_claude, keystore, resources
@@ -16,7 +16,7 @@ from tests.test_prompt_masking import _conversation, _on_claude, keystore, resou
 from aios_backend.apps.chat import documents as local_documents
 from aios_backend.apps.chat import linked_documents, searching
 from aios_backend.apps.chat import service as chat_service
-from aios_backend.library import door
+from aios_backend.library import door, search
 from aios_backend.privacy import documents, rules
 from aios_backend.websearch.client import Page
 from db.models import (
@@ -302,6 +302,39 @@ def test_ac_DM_R1_both_forms_of_the_gates_agree_on_every_state(
 
 
 GATES = ["collection_off", "kept", "locked", "unchecked", "restricted"]
+
+
+def test_every_question_reads_the_catalogue_and_the_door_from_their_index(db: Database) -> None:
+    """They read every document's row for each question. From ``ix_knowledge_docs_catalogue``
+    alone, never from the rows that hold each document's text and copy: a column they read that
+    the index lacks makes each question read and decrypt the whole library."""
+    asked: list[tuple[str, object]] = []
+
+    def note(_c: object, _cur: object, sql: str, params: object, *_: object) -> None:
+        if "FROM knowledge_docs" in sql:
+            asked.append((sql, params))
+
+    with db.session() as s:
+        event.listen(s.get_bind(), "before_cursor_execute", note)
+        try:
+            for where in (
+                search.Scope(),
+                search.Scope(only="Contracts"),
+                search.Scope(off=("HR",)),
+            ):
+                search.catalogue_docs(s, where)
+                search.catalogue_docs(s, where, ready_only=False)
+                search.coverage(s, where)
+            door.may_leave(s, restricted=False)
+        finally:
+            event.remove(s.get_bind(), "before_cursor_execute", note)
+        assert len(asked) == 10
+        for sql, params in asked:
+            plan = s.connection().exec_driver_sql(f"EXPLAIN QUERY PLAN {sql}", params).all()  # type: ignore[arg-type]
+            steps = [row[3] for row in plan if "knowledge_docs" in row[3]]
+            assert steps and all(
+                "COVERING INDEX ix_knowledge_docs_catalogue" in d for d in steps
+            ), (sql, steps)
 
 
 @pytest.mark.parametrize("gate", GATES)
