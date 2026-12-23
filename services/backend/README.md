@@ -160,6 +160,9 @@ local model are never masked. Everything runs on this computer.
   `prepare_expired` (409). `here: true` in the preview: AIOS answers it itself, from the catalogue,
   and nothing is sent, so the send needs no `allowed`.
   `"linked_documents": false` in `operator.json` keeps documents and files on this computer.
+- Web results of a search whose words hold a hidden detail never go to a linked model:
+  `POST .../search/run` returns those details in `held`, and a send with them fails with
+  `search_names_hidden` (409) until the person answers here or always sends the detail.
 - Do not add spaCy's Italian `it_core_news` models: they are CC BY-NC-SA (no commercial use).
 
 ### Keys

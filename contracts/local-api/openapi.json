@@ -6834,6 +6834,14 @@
             ],
             "title": "Failed"
           },
+          "held": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Held",
+            "type": "array"
+          },
           "results": {
             "items": {
               "$ref": "#/components/schemas/SearchResultOut"

@@ -208,6 +208,10 @@ class RunOut(BaseModel):
     searches_so_far: int
     # Every search failed: the reason the window shows (the AI can still answer without).
     failed: str | None = None
+    # Details the conversation hides from a linked model that these searches are about. Their
+    # results do not go to it: the person answers here, or always sends the detail
+    # (``search_names_hidden``).
+    held: list[str] = []
 
 
 KnowledgeMode = Literal["auto", "chosen", "off"]

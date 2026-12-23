@@ -80,6 +80,8 @@ class Masking:
         self.pages: list[door.Page] = []
         self.given: dict[str, str] = {}  # placeholders the preview gave
         self.shown: tuple[str, ...] | None = None  # must be what is sent, byte for byte (R11)
+        # The words of the searches whose pages are in the request (``searching.holding``).
+        self.searched: tuple[str, ...] = ()
 
     def with_documents(self, made: linked_documents.Documents | None) -> None:
         """The person's corrections on these documents apply to the whole request (F5, R9); a

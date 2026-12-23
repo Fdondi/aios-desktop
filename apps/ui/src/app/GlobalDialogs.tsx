@@ -4,6 +4,7 @@ import { api } from '@/lib/api'
 import { useStore, useStoreShallow } from '@/lib/store'
 import { useExtras } from '@/lib/extras'
 import { answerAllowOnce, maskPreview, updateAllowOnce } from '@/lib/allowOnce'
+import { answerHeld } from '@/lib/webSearch'
 import { pluralise } from '@/lib/format'
 import { isChatResource, resourceForModel, resourceModels } from '@/lib/types'
 import { RESOURCES, formatCost, resourceById } from '@/data/resources'
@@ -25,6 +26,7 @@ export function GlobalDialogs() {
       <ContinueLocallyDialog />
       <ModelChoiceDialog />
       <AllowOnceDialog />
+      <HeldSearchDialog />
     </>
   )
 }
@@ -245,6 +247,38 @@ function AllowOnceDialog() {
         {cost === null ? `AIOS has no list price for this one. ${short === 'the provider' ? 'The provider' : short}’s bill is the real figure.` : `Worked out from ${short}’s list price. ${short === 'the provider' ? 'The provider' : short}’s bill is the real figure.`}
       </p>
     </ConfirmDialog>
+  )
+}
+
+/**
+ * Search results about a detail the conversation hides (Document masking R16). The linked model
+ * sees a placeholder; the results would show who or what it is, masked or not. So they go nowhere
+ * until the person chooses.
+ */
+function HeldSearchDialog() {
+  const held = useStore((s) => s.heldSearch)
+  const named = held?.names.join(', ') ?? ''
+  return (
+    <ConfirmDialog
+      open={!!held}
+      onOpenChange={(o) => {
+        if (!o) answerHeld('cancel')
+      }}
+      eyebrow="Search results"
+      title={named ? `The results are about ${named}` : 'The results are about something this conversation hides'}
+      description={`The linked AI model sees only a placeholder for ${named || 'it'}. The results would show who or what it is, so AIOS has not sent them to it. The local AI can read them as they are.`}
+      confirmLabel="Answer on this computer"
+      cancelLabel="Don't send"
+      onConfirm={() => answerHeld('here')}
+      extra={
+        !!named && (
+          <Button variant="ghost" onClick={() => answerHeld('send')}>
+            Always send {named} in this conversation
+          </Button>
+        )
+      }
+      width="md"
+    />
   )
 }
 

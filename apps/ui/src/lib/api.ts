@@ -40,6 +40,7 @@ import { useStore } from './store'
 import { useExtras } from './extras'
 import { networkActions } from './networkSecurity'
 import { askAllowOnce, NOT_AS_SHOWN, type AllowOnceAnswer, type AskedAgain } from './allowOnce'
+import { askHeld } from './webSearch'
 import { searchFirst, searchesItself } from './webSearch'
 import { kindOf } from '@/data/knowledge'
 import type { KnowledgeMode } from '@/features/chat/knowledgeUse'
@@ -59,6 +60,9 @@ import type {
 } from './types'
 
 const s = () => useStore.getState()
+
+/** The line Allow once shows after the person chose to send a hidden detail with search results. */
+const sentAsWritten = (names: string[]) => `${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} now sent as written in this conversation, with the search results. Check what goes.`
 
 /** The refusal shown above the box goes once the conversation is answered or moves. */
 function clearRefusal(id: string): void {
@@ -409,6 +413,15 @@ export const api = {
       const here = !!answer.here && (await api.conversations.moveBack(id))
       const allowed = answer.allowed
       if (toResource && !allowed && !here && !answer.own) return { ok: false, reason: 'not_allowed', detail: 'Nothing was sent.' }
+      // Results of a search for a detail the conversation hides go nowhere until the person
+      // chooses (R16): the local AI reads them, or the detail is always sent here.
+      const afterHeld = async (names: string[], sid: string | undefined): Promise<SendResult> => {
+        const choice = await askHeld(id, names)
+        const nothing = { ok: false as const, reason: 'search_cancelled' as const, detail: 'Nothing was sent.' }
+        if (choice === 'cancel' || (choice === 'here' && !(await api.conversations.moveBack(id)))) return nothing
+        if (choice === 'send') for (const name of names) if (!(await api.masking.choose(id, name, 'send'))) return nothing
+        return api.conversations.send(id, text, knowledgeIds, false, mode, attachmentIds, { why: choice === 'send' ? sentAsWritten(names) : '', searchId: sid })
+      }
       // Search the web is on: the question is searched for first, each round checked (F3 to F6).
       let searchId = askedAgain?.searchId
       const conv = s().conversations.find((c) => c.id === id)
@@ -417,6 +430,7 @@ export const api = {
         if (searched === 'cancelled') return { ok: false, reason: 'search_cancelled', detail: 'Nothing was sent.' }
         if ('error' in searched) return { ok: false, reason: searched.error === 'masking_failed' ? 'masking_failed' : 'error', detail: 'Nothing was sent.' }
         searchId = searched.searchId ?? undefined
+        if (searched.held?.length && toResource && !here) return afterHeld(searched.held, searchId)
       }
       // The words appear as they are written; the stored messages replace them when it ends.
       const endLive = watchAnswer(id, text)
@@ -460,6 +474,7 @@ export const api = {
           return { ok: false, reason: 'company_unreachable', detail: messageFor(err) }
         }
         if (code === 'masking_failed') return { ok: false, reason: 'masking_failed', detail: messageFor(err) }
+        if (code === 'search_names_hidden') return afterHeld([], searchId)
         if (NOT_AS_SHOWN.has(code)) return api.conversations.send(id, text, knowledgeIds, false, mode, attachmentIds, { why: messageFor(err), searchId })
         if (code && RESOURCE_REFUSALS.has(code)) {
           useStore.setState({ resourceRefusal: { conversation_id: id, code } })
@@ -491,6 +506,12 @@ export const api = {
       if (toResource && !allowed && !here && !answer.own) return
       // The answer used the web, but its page text is gone (the app was closed, or a day passed;
       // AIOS keeps it only in memory). With Search the web on, search again first, with the check.
+      const afterHeld = async (names: string[], sid: string | undefined): Promise<void> => {
+        const choice = await askHeld(id, names)
+        if (choice === 'cancel' || (choice === 'here' && !(await api.conversations.moveBack(id)))) return
+        if (choice === 'send') for (const name of names) if (!(await api.masking.choose(id, name, 'send'))) return
+        return api.conversations.regenerate(id, knowledgeIds, mode, { why: choice === 'send' ? sentAsWritten(names) : '', searchId: sid })
+      }
       let searchId = askedAgain?.searchId
       const conv = s().conversations.find((c) => c.id === id)
       const mine = s().messages.filter((m) => m.conversation_id === id)
@@ -504,6 +525,7 @@ export const api = {
           return
         }
         searchId = searched.searchId ?? undefined
+        if (searched.held?.length && toResource && !here) return afterHeld(searched.held, searchId)
       }
       const endLive = watchAnswer(id, null)
       try {
@@ -524,6 +546,9 @@ export const api = {
           // The earlier answer is back (the backend took the new one back); say why above the box.
           await Promise.all([loadMessages(id), refreshEvents()]).catch(() => undefined)
           useStore.setState({ resourceRefusal: { conversation_id: id, code } })
+        } else if (code === 'search_names_hidden') {
+          await loadMessages(id).catch(() => undefined)
+          return afterHeld([], searchId)
         } else if (NOT_AS_SHOWN.has(code)) {
           await loadMessages(id).catch(() => undefined)
           return api.conversations.regenerate(id, knowledgeIds, mode, { why: messageFor(err), searchId })

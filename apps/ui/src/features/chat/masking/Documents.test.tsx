@@ -191,6 +191,55 @@ describe('documents in Allow once', () => {
     expect(sent.mock.calls[0]?.[call === 'send' ? 3 : 1]).toBe(false) // nothing was allowed: nothing may leave
   })
 
+  describe('a search for a detail the conversation hides (R16)', () => {
+    const round = { search_id: 's1', service: 'staan', language: null, words: ['Sara Bianchi Northwind'], as_typed: false, flagged: ['Sara Bianchi Northwind'], searches_so_far: 0, done: false }
+    const searched = async () => {
+      useStore.setState({ conversations: [{ ...CONVERSATION, web_search: true }] })
+      preview(NOTHING)
+      vi.spyOn(bridge().conversations, 'searchSuggest').mockResolvedValueOnce(round).mockResolvedValue({ ...round, words: [], flagged: [], done: true })
+      vi.spyOn(bridge().conversations, 'searchRun').mockResolvedValue({ search_id: 's1', results: [{ words: 'Sara Bianchi Northwind', status: 'ok', pages: 3 }], searches_so_far: 1, failed: null, held: ['Sara Bianchi'] })
+      const sent = vi.spyOn(bridge().conversations, 'send').mockRejectedValue(new Error('stop here'))
+      show()
+      const done = api.conversations.send('c1', 'Where does Sara Bianchi work now?')
+      fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }))
+      await waitFor(() => expect(useStore.getState().webSearch?.stage).toBe('check'))
+      chooseOnCard('search')
+      expect(await screen.findByText('The results are about Sara Bianchi')).toBeTruthy()
+      expect(sent).not.toHaveBeenCalled() // nothing goes until the person chooses
+      return { done, sent }
+    }
+
+    it('always sending the name asks Allow once again, then sends the same results', async () => {
+      const choose = vi.spyOn(bridge().conversations, 'maskingChoice').mockResolvedValue(undefined as never)
+      const { done, sent } = await searched()
+      fireEvent.click(screen.getByRole('button', { name: 'Always send Sara Bianchi in this conversation' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }))
+      await done
+      expect(choose).toHaveBeenCalledWith('c1', 'Sara Bianchi', 'send')
+      expect(sent).toHaveBeenCalledTimes(1)
+      expect(sent.mock.calls[0]?.[6]).toBe('s1')
+    })
+
+    it('answering on this computer brings the conversation back and sends the results there', async () => {
+      vi.spyOn(api.conversations, 'moveBack').mockImplementation(async () => {
+        useStore.setState({ conversations: [{ ...CONVERSATION, web_search: true, current_provider: 'local' }] })
+        return true
+      })
+      const { done, sent } = await searched()
+      fireEvent.click(screen.getByRole('button', { name: 'Answer on this computer' }))
+      await done
+      expect(api.conversations.moveBack).toHaveBeenCalledWith('c1')
+      expect(sent.mock.calls[0]?.[6]).toBe('s1')
+    })
+
+    it("Don't send sends nothing", async () => {
+      const { done, sent } = await searched()
+      fireEvent.click(screen.getByRole('button', { name: "Don't send" }))
+      expect(await done).toMatchObject({ ok: false, reason: 'search_cancelled' })
+      expect(sent).not.toHaveBeenCalled()
+    })
+  })
+
   it('the record shows the parts as they were sent (F12)', () => {
     const record: MaskRecord = { message_id: 'm1', sent_at: '2026-12-02T10:00:00Z', model_id: 'x', model_name: 'X', text: [{ text: 'When can they end it?' }], parts: [PART], placeholders: [], hidden: 1, sent_as_is: 0 }
     render(<MaskRecordDialog open onOpenChange={() => undefined} record={record} target="Claude" />)

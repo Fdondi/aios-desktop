@@ -108,6 +108,8 @@ const MESSAGES: Record<string, string> = {
   masking_failed: "AIOS could not check this message, so it did not send it. Nothing left this computer.",
   prepare_again:
     "Something changed since you checked what would be sent, so AIOS picked the parts again. Nothing was sent.",
+  search_names_hidden:
+    "These search results are about something this conversation hides, so AIOS did not send them. Nothing was sent.",
   prepare_expired:
     "Ten minutes passed since you checked what would be sent, so AIOS picked the parts again. Nothing was sent.",
   linked_use_locked: "Your organisation keeps documents on this computer.",

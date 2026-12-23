@@ -36,6 +36,12 @@ kept both kinds of text on this computer until D1.
 - **One table for the request.** The question, the history, the parts and the web pages are masked
   together (`privacy.mask` with `Part`), so a person has one placeholder everywhere. Web pages get
   the lighter rule: public names stay, what the conversation hides is hidden there too.
+- **Results about a hidden detail stay here.** When the words of a search hold a detail the request
+  hides, its results show who or what it is, masked or not: the facts give it away, not the
+  wording. They do not go to the linked model, and no later search round reads them. The person
+  answers on this computer, where the local AI reads them as they are, or always sends the detail
+  in this conversation (`held` in the search response, `search_names_hidden`). This goes beyond
+  R16 and T19 of the spec.
 - **A last check.** The masked request is searched for every hidden value, ignoring case, spaces,
   line breaks and joining marks. What it finds is hidden and counted in the log
   (`masking_repaired`). If a value cannot be hidden, nothing is sent.

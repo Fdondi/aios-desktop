@@ -237,6 +237,7 @@ def _policy(
     if made is not None:
         masking.parts = {made.asked: made.parts}
         masking.with_documents(made.documents)
+        masking.searched = made.searched
     if prepared is not None:
         masking.given, masking.shown = prepared.new, prepared.shown
         if masking.health is not None:  # found once, for the preview: the same words now
@@ -337,6 +338,8 @@ def _outgoing(
                 parts=masking.parts,
                 known=masking.known,
             )
+            if masking.searched:
+                _hold_back(masking.searched, masked)
             now = masking_service.shown(masked, masking.pages)
             if masking.shown is not None and now != masking.shown:
                 log_event(log, "masking_not_as_shown")
@@ -362,6 +365,19 @@ def _outgoing(
     if masked.repaired:
         log_event(log, "masking_repaired", copies=masked.repaired)
     return masked.messages, masked
+
+
+def _hidden(masked: privacy.Masked) -> list[tuple[str, str]]:
+    """What this request hides, as (kind, value)."""
+    text = "\n".join(str(m.get("content", "")) for m in masked.messages)
+    return [(k.rsplit("_", 1)[0], v) for k, v in masked.table.items() if f"[{k}]" in text]
+
+
+def _hold_back(searched: tuple[str, ...], masked: privacy.Masked) -> None:
+    """Results of a search for something the request hides do not go: they say who it is."""
+    if searching.holding(searched, _hidden(masked)):
+        log_event(log, "search_names_hidden")
+        raise AppError("search_names_hidden", 409)
 
 
 def _record_sent(
@@ -1632,6 +1648,7 @@ class Composed:
     asked: str  # the content of the last message: notes, documents, then the question
     parts: list[Part] = field(default_factory=list)
     documents: linked_documents.Documents | None = None
+    searched: tuple[str, ...] = ()  # the words of the searches whose pages are in it
 
 
 def _compose(
@@ -1849,6 +1866,7 @@ def send(
         own=own,
     )
     if found is not None:  # the answer keeps its words and the pages the AI was given (B8)
+        made.searched = tuple(f.words for f in found.found)
         kept = []
         for row in repo.web_searches(session, [f.row_id for f in found.found]):
             row.message_id = assistant.id
@@ -1970,13 +1988,24 @@ def suggest_searches(
     messages = [{"role": "system", "content": prompt}, {"role": "user", "content": user}]
     words: list[str] = []
     flagged: list[str] = []
+    masking = _policy(session, conv, answers, send_once=send_once)
+    masking.searched = tuple(f.words for f in found.found)
     try:
-        sent, masked = _outgoing(
-            answers,
-            conv.current_provider,
-            messages,
-            _policy(session, conv, answers, send_once=send_once),
-        )
+        try:
+            sent, masked = _outgoing(answers, conv.current_provider, messages, masking)
+        except AppError as exc:
+            if exc.code != "search_names_hidden":
+                raise
+            return out.model_copy(update={"done": True})  # the window asks the person
+        if masked is not None:
+            send = {v.strip().casefold() for v in masking.rules.send}
+            found.hidden = {
+                v: kind for kind, v in _hidden(masked) if v.strip().casefold() not in send
+            } | {
+                v: k.rsplit("_", 1)[0]
+                for k, v in masking.table.items()
+                if v.strip().casefold() not in send
+            }
         reply = _capped(
             _within(
                 answers.answer(conv.current_provider, info.model_id, sent),
@@ -2148,6 +2177,7 @@ def run_searches(
         results=results,
         searches_so_far=len(found.searched),
         failed=failed if all(r.status != "ok" for r in results) else None,
+        held=searching.holding(clean, ((k, v) for v, k in found.hidden.items())),
     )
 
 
@@ -2281,6 +2311,12 @@ def _results_again(
     return searching.note(found, _search_room(conv, info, len(found)))[0]
 
 
+def _searched(session: Session, last: Message, results: str | None) -> tuple[str, ...]:
+    """The words of the searches whose pages go with an answer asked again (``_results_again``
+    has put the new ones, if any, on it)."""
+    return tuple(r.words for r in repo.message_searches(session, [last.id])) if results else ()
+
+
 def _had_files(session: Session, question: Message) -> bool:
     return bool(repo.message_files(session, [question.id]).get(question.id))
 
@@ -2338,6 +2374,7 @@ def regenerate(
         pick,
         own,
     )
+    made.searched = _searched(session, last, results)
     producer, made_by = _producer(answers, info, made.plan)
     _keep_previous_version(last)
     assistant_out = _generate(
@@ -2592,6 +2629,7 @@ def stream_regenerate(
             pick,
             own,
         )
+        made.searched = _searched(session, last, results)
         producer, info = _producer(answers, info, made.plan)
         masking = _policy(
             session,

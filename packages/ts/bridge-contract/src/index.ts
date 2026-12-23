@@ -1140,6 +1140,9 @@ export const SearchRun = z.object({
   searches_so_far: z.number().int(),
   /** Every search failed: why (search_key_rejected, search_refused, search_timeout, search_unreachable). */
   failed: z.string().nullable(),
+  /** Details the conversation hides that these searches are about: their results do not go to a
+   * linked AI model until the person chooses (`search_names_hidden`). */
+  held: z.array(z.string()).optional(),
 });
 export type SearchRun = z.infer<typeof SearchRun>;
 
