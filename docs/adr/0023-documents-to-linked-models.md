@@ -61,6 +61,31 @@ kept both kinds of text on this computer until D1.
   placeholders. It belongs to the message and to the document or file, so removing either removes
   the text in the same step (R15).
 
+**Where this differs from the spec, on purpose.**
+- B1: the door is in `library/`, not `apps/knowledge`, because apps never import each other.
+- B3, B19, B20: private details are found by the background check, not as each document or file
+  is read, and only once a model is linked or the collection is switched on: the names model takes
+  several hundred MB.
+- B11: the last check does not look for a value in a spelling that is also an ordinary word
+  ("rose" for Rose); an initial counts with its dot ("A.Rose").
+- B12: the send builds the request again and compares it with what was shown, rather than sending
+  the kept result: web pages are fetched after Allow once, so part of the request does not exist
+  then.
+- B13: the parts as sent are kept in their own table, `masking_parts`, not in `masking_records`, so
+  removing a document or a message removes its parts in the same step (R15).
+- F11: Answer on this computer moves the whole conversation here, not one question: the next
+  question would otherwise send it to the linked model.
+- R16, T19: results of a search for a hidden detail do not go at all (above).
+
+**Accuracy (T1, T3 to T5).** Measured on 18 and 19 December 2026 to choose the names model (D7),
+with scripts kept outside this repository, not yet on the whole build. privaite found 138 of 151
+names in the labelled set (91%) with no ordinary word hidden, and 88% of 4,695 names in public
+Italian and English text (spaCy: 61%). It hid at most 2.0 ordinary words in 1,000 on every kind of
+public text. So T4 (90%) is met on the labelled set and just missed on public text, and T5 (fewer
+than 3 in 1,000) is met. T3 (98% of emails, phones, accounts, cards, ID numbers and dates of birth)
+has not been measured on a set: the tests check examples. T1, this baseline on the build itself,
+is still to do.
+
 **What this does not do.** Masking hides what AIOS recognises; the rest of the text is sent, and
 the screens say so. A linked model gets no tools, and AIOS opens no address for it. Text that was
 sent unhidden can still be put into a link by the model, and goes to that site if the person opens

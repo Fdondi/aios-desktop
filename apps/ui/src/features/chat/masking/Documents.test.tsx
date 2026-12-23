@@ -232,6 +232,25 @@ describe('documents in Allow once', () => {
       expect(sent.mock.calls[0]?.[6]).toBe('s1')
     })
 
+    it('Ask again refused by AIOS: no "Always send" without a name, and Answer on this computer asks again here', async () => {
+      preview(NOTHING)
+      vi.spyOn(api.conversations, 'moveBack').mockImplementation(async () => {
+        useStore.setState({ conversations: [{ ...CONVERSATION, current_provider: 'local' }] })
+        return true
+      })
+      const again = vi.spyOn(bridge().conversations, 'regenerate').mockRejectedValueOnce(new Error('search_names_hidden')).mockRejectedValue(new Error('stop here'))
+      show()
+      const done = api.conversations.regenerate('c1')
+      fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }))
+      expect(await screen.findByText('The results are about something this conversation hides')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /^Always send/ })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Answer on this computer' }))
+      await done
+      expect(api.conversations.moveBack).toHaveBeenCalledWith('c1')
+      expect(again).toHaveBeenCalledTimes(2) // once refused, once on this computer, with no second Allow once
+      expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull()
+    })
+
     it("Don't send sends nothing", async () => {
       const { done, sent } = await searched()
       fireEvent.click(screen.getByRole('button', { name: "Don't send" }))

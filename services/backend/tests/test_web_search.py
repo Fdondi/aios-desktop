@@ -798,7 +798,7 @@ def _send(web: TestClient, conv: str, sid: str) -> httpx.Response:
     return web.post(f"/conversations/{conv}/messages", json=body)
 
 
-def test_r16_results_of_a_search_for_a_hidden_detail_do_not_go_to_a_linked_model(
+def test_ac_DM_R16_results_of_a_search_for_a_hidden_detail_do_not_go_to_a_linked_model(
     web: TestClient, answers: FakeAnswers
 ) -> None:
     """The pages are about what the conversation hides: masked or not, they give it away."""
@@ -816,7 +816,7 @@ def test_r16_results_of_a_search_for_a_hidden_detail_do_not_go_to_a_linked_model
     assert len(answers.calls) == calls
 
 
-def test_r16_always_sent_the_linked_model_reads_the_name_and_the_results_as_written(
+def test_ac_DM_R16_always_sent_the_linked_model_reads_the_name_and_the_results_as_written(
     web: TestClient, answers: FakeAnswers
 ) -> None:
     conv = _on_claude(web)
@@ -831,7 +831,7 @@ def test_r16_always_sent_the_linked_model_reads_the_name_and_the_results_as_writ
     assert done.json()["assistant"]["web"]["words"] == ["sara@northwind.example notice period"]
 
 
-def test_r16_answered_on_this_computer_the_local_ai_reads_the_results(
+def test_ac_DM_R16_answered_on_this_computer_the_local_ai_reads_the_results(
     web: TestClient, answers: FakeAnswers
 ) -> None:
     conv = _on_claude(web)
@@ -844,7 +844,7 @@ def test_r16_answered_on_this_computer_the_local_ai_reads_the_results(
     assert "Christmas Day: 25 December" in answers.calls[-1]["messages"][-1]["content"]
 
 
-def test_r16_a_search_without_a_hidden_detail_holds_nothing_back(
+def test_ac_DM_R16_a_search_without_a_hidden_detail_holds_nothing_back(
     web: TestClient, answers: FakeAnswers
 ) -> None:
     conv = _on_claude(web)
@@ -855,7 +855,7 @@ def test_r16_a_search_without_a_hidden_detail_holds_nothing_back(
     assert _send(web, conv, sid).status_code == 200
 
 
-def test_r16_asked_again_with_a_search_for_a_hidden_detail_nothing_goes(
+def test_ac_DM_R16_asked_again_with_a_search_for_a_hidden_detail_nothing_goes(
     web: TestClient, answers: FakeAnswers
 ) -> None:
     conv = _on_claude(web)
@@ -870,7 +870,7 @@ def test_r16_asked_again_with_a_search_for_a_hidden_detail_nothing_goes(
     assert len(answers.calls) == calls
 
 
-def test_r16_asked_again_on_a_linked_model_the_pages_of_an_earlier_answer_do_not_go(
+def test_ac_DM_R16_asked_again_on_a_linked_model_the_pages_of_an_earlier_answer_do_not_go(
     web: TestClient, answers: FakeAnswers
 ) -> None:
     """Answered on this computer, then moved to a linked model: Ask again would reuse the pages."""
@@ -885,3 +885,16 @@ def test_r16_asked_again_on_a_linked_model_the_pages_of_an_earlier_answer_do_not
         refused = web.post(f"/conversations/{conv}/{path}", json={"allowed": True})
         assert "search_names_hidden" in refused.text
     assert len(answers.calls) == calls
+
+
+def test_ac_DM_R16_a_search_that_found_nothing_holds_nothing_back(
+    web: TestClient, answers: FakeAnswers
+) -> None:
+    """No pages came back, so there is nothing to keep from the model and nothing to ask."""
+    conv = _on_claude(web)
+    web.app.state.search_client = {"transport": httpx.MockTransport(SearchService(500).handler)}  # type: ignore[attr-defined]
+    answers.text = '["[EMAIL_1] notice period"]'
+    body = {"text": HIDDEN, "allowed": True}
+    sid = web.post(f"/conversations/{conv}/search/suggest", json=body).json()["search_id"]
+    ran = _run(web, conv, sid, ["sara@northwind.example notice period"]).json()
+    assert ran["results"][0]["status"] != "ok" and ran["held"] == []

@@ -375,9 +375,8 @@ def _outgoing(
 
 
 def _hidden(masked: privacy.Masked) -> list[tuple[str, str]]:
-    """What this request hides, as (kind, value)."""
-    text = "\n".join(str(m.get("content", "")) for m in masked.messages)
-    return [(k.rsplit("_", 1)[0], v) for k, v in masked.table.items() if f"[{k}]" in text]
+    """What this request hides, as (kind, value): its table holds only the placeholders in it."""
+    return [(k.rsplit("_", 1)[0], v) for k, v in masked.table.items()]
 
 
 def _hold_back(searched: tuple[str, ...], masked: privacy.Masked) -> None:
@@ -2454,7 +2453,10 @@ def run_searches(
         results=results,
         searches_so_far=len(found.searched),
         failed=failed if all(r.status != "ok" for r in results) else None,
-        held=searching.holding(clean, ((k, v) for v, k in found.hidden.items())),
+        held=searching.holding(
+            [r.words for r in results if r.status == "ok"],
+            ((k, v) for v, k in found.hidden.items()),
+        ),
     )
 
 
