@@ -395,6 +395,18 @@ class MaskDetail(BaseModel):
     hidden_by_you: bool  # "Hide this"
 
 
+class MaskUnsure(BaseModel):
+    """A copy of a hidden name typed in lower case ("ask rossi"): it may be the name or the word.
+    It goes as written unless the person hides this copy ("Hide this one")."""
+
+    id: str  # the copy, for ``MaskCopyIn``
+    value: str  # as written
+    name: str  # the hidden name it may be
+    key: str | None  # its placeholder when hidden; None: sent as written
+    before: str  # the text around it, as the window shows it
+    after: str
+
+
 class MaskPreviewIn(BaseModel):
     """What would be sent: ``send`` a new message (``text``), ``regenerate`` the last question,
     or ``move`` the whole conversation to a linked model (``resource_id``, ``model_id``)."""
@@ -431,6 +443,7 @@ class MaskPreviewOut(BaseModel):
     part_tokens: int = 0  # about how many tokens the parts add
     left_out: int = 0  # documents that matched and stay on this computer (F13)
     blocked: list[MaskBlocked] = Field(default_factory=list)
+    unsure: list[MaskUnsure] = Field(default_factory=list)  # in the question and documents shown
 
 
 class MaskChoiceIn(BaseModel):
@@ -439,6 +452,13 @@ class MaskChoiceIn(BaseModel):
 
     value: str = Field(min_length=1, max_length=2000)
     choice: Literal["send", "hide"] | None
+
+
+class MaskCopyIn(BaseModel):
+    """Hide one copy of a name typed in lower case (``MaskUnsure.id``), or send it as written."""
+
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    hide: bool
 
 
 class MaskPlaceholder(BaseModel):

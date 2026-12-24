@@ -68,6 +68,16 @@ kept both kinds of text on this computer until D1.
   several hundred MB.
 - B11: the last check does not look for a value in a spelling that is also an ordinary word
   ("rose" for Rose); an initial counts with its dot ("A.Rose").
+- B10, B11, C4: a hidden name the person types in lower case or in capitals ("ask rossi", "pay the
+  bill") cannot be told from the word: the names model reads names by their capitals. As C4
+  says, such a copy goes as written. Allow once lists each one in its sentence, and "Hide this one"
+  hides that copy only, in this request and whenever its message goes again (kept with the
+  conversation as the copy's id: the word and the 40 characters on each side). This covers a
+  one-word name, even one only the names model found (B10), and the surname of a hidden name
+  that linking leaves out because the text writes it in lower case. It covers typed text only: a
+  document or a web page is not the person's typing. A word in the common-word list ("may") is
+  never listed, and a name the organisation locks is hidden without a question. Voice mode asks
+  nothing, so there the copy goes as written.
 - B12: the send builds the request again and compares it with what was shown, rather than sending
   the kept result: web pages are fetched after Allow once, so part of the request does not exist
   then.

@@ -26,6 +26,7 @@ from aios_backend.apps.chat.schemas import (
     Exchange,
     GenerationOut,
     MaskChoiceIn,
+    MaskCopyIn,
     MaskPreviewIn,
     MaskPreviewOut,
     MaskRecordOut,
@@ -346,6 +347,15 @@ def masking_preview(
 )
 def masking_choice(conversation_id: str, body: MaskChoiceIn, session: DbSession) -> None:
     service.masking_choice(session, conversation_id, body.value, body.choice)
+
+
+@router.put(
+    "/conversations/{conversation_id}/masking/copies",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Hide one copy of a name typed in lower case, or send it as written",
+)
+def masking_copy(conversation_id: str, body: MaskCopyIn, session: DbSession) -> None:
+    service.masking_copy(session, conversation_id, body.id, body.hide)
 
 
 @router.get(

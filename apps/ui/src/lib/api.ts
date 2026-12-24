@@ -611,6 +611,16 @@ export const api = {
         return false
       }
     },
+    /** "Hide this one": one copy of a name typed in lower case (true), or as written again. */
+    hideCopy: async (id: string, copy: string, hide: boolean): Promise<boolean> => {
+      try {
+        await bridge().conversations.maskingCopy(id, copy, hide)
+        return true
+      } catch (err) {
+        reportFailure(err, 'Not changed')
+        return false
+      }
+    },
     record: async (id: string, messageId: string): Promise<MaskRecord | null> => {
       try {
         return await bridge().conversations.maskingRecord(id, messageId)

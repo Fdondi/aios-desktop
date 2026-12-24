@@ -3268,6 +3268,10 @@ def masking_choice(session: Session, conversation_id: str, value: str, choice: s
     masking_service.set_choice(session, _conversation(session, conversation_id), value, choice)
 
 
+def masking_copy(session: Session, conversation_id: str, copy: str, hide: bool) -> None:
+    masking_service.set_copy(session, _conversation(session, conversation_id), copy, hide)
+
+
 def add_answer(session: Session, conversation_id: str, message_id: str, added: bool) -> MessageOut:
     """An answer written from documents stays behind when the conversation moves to another
     model, unless the person adds it (whole-library spec R3): asked for each answer, by the

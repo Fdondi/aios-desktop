@@ -11,6 +11,7 @@ from aios_backend.privacy import masker, rules
 from aios_backend.privacy.masker import Part
 
 NAMES = re.compile(r"Sara Bianchi|Marco Rossi|Anna Rossi|Rose\b")
+ROSE = {"PERSON_1": "Rose"}
 
 
 @pytest.fixture(autouse=True)
@@ -163,6 +164,83 @@ def test_ac_DM_the_leak_check_leaves_other_words(text: str) -> None:
 def test_ac_DM_B11_an_initial_is_told_from_a_word_by_its_dot(text: str, sent: str | None) -> None:
     out = ask([Part(text, finds=()), Part(" ok?")], {"Anna Rose": "PERSON"})
     assert out.parts[0].text == (sent or text)
+
+
+def unsure(out: privacy.Masked) -> list[tuple[str, str, str | None]]:
+    return [(u.value, u.name, u.key) for p in out.parts for u in p.unsure]
+
+
+def test_ac_DM_B11_a_hidden_name_in_lower_case_goes_as_written_and_is_listed() -> None:
+    """The names model reads names by their capitals, so it cannot tell "tell rose" from a word.
+    Most such copies are the word (C4): it goes as written, and Allow once shows it in its
+    sentence so the person can hide it."""
+    out = ask([Part("Meeting with Rose at 10. Tell rose the deposit is late.")], table=ROSE)
+    assert out.parts[0].text == "Meeting with [PERSON_1] at 10. Tell rose the deposit is late."
+    assert unsure(out) == [("rose", "Rose", None)]
+    (found,) = out.parts[0].unsure
+    assert (found.before, found.after) == (
+        "Meeting with Rose at 10. Tell ",
+        " the deposit is late.",
+    )
+    assert found.id == masker.occurrence(out.parts[0].part.text, found.start, found.end)
+
+
+def test_ac_DM_B11_hidden_only_where_the_person_chose() -> None:
+    text = "Rose called. Tell rose to sign. The rose garden opens in May. ROSE"
+    tell = text.index("rose to")
+    there = masker.occurrence(text, tell, tell + 4)
+    out = ask([Part(text)], table=ROSE, policy=privacy.policy(rules.DEFAULT_OFF, hide_here=[there]))
+    assert out.parts[0].text == (
+        "[PERSON_1] called. Tell [PERSON_1] to sign. The rose garden opens in May. [PERSON_1]"
+    )
+    # "ROSE" is a name in capitals: the finders hide it, no question
+    assert unsure(out) == [("rose", "Rose", "PERSON_1"), ("rose", "Rose", None)]
+    assert out.parts[0].unsure[0].id == there
+    later = [{"role": "user", "content": text}, {"role": "user", "content": "And Rose?"}]
+    again = privacy.mask(later, privacy.policy(hide_here=[there]), instruct=False, table=ROSE)
+    assert "Tell [PERSON_1] to sign. The rose garden" in again.messages[0]["content"]
+
+
+def test_ac_DM_B11_the_surname_of_a_hidden_name_in_lower_case() -> None:
+    text = "Marco Rossi signed. Can you ask rossi about the deposit?"
+    out = ask([Part(text)])
+    assert out.parts[0].text == "[PERSON_1] signed. Can you ask rossi about the deposit?"
+    assert unsure(out) == [("rossi", "Marco Rossi", None)]
+    there = out.parts[0].unsure[0].id
+    out = ask([Part(text)], policy=privacy.policy(rules.DEFAULT_OFF, hide_here=[there]))
+    assert out.parts[0].text == "[PERSON_1] signed. Can you ask [PERSON_1] about the deposit?"
+    assert out.table == {"PERSON_1": "Marco Rossi"}
+
+
+def test_ac_DM_B11_a_surname_two_hidden_people_share() -> None:
+    out = ask([Part("Marco Rossi and Anna Rossi signed. Ask rossi about it.")])
+    assert unsure(out) == [("rossi", "Rossi", None)]
+
+
+def test_ac_DM_B11_a_name_the_conversation_hid_earlier_counts_too() -> None:
+    out = ask([Part("Did you ask rossi about the deposit?")], table={"PERSON_1": "Rossi"})
+    assert unsure(out) == [("rossi", "Rossi", None)]
+
+
+def test_ac_DM_B11_a_common_word_and_another_word_are_not_asked_about() -> None:
+    out = ask([Part("We may need another week, and rosehip.")], table={"PERSON_1": "May", **ROSE})
+    assert (out.parts[0].text, unsure(out)) == ("We may need another week, and rosehip.", [])
+
+
+@pytest.mark.parametrize(
+    "part", [Part("rose and Rose. ", light=True), Part("rose and Rose. ", finds=())]
+)
+def test_ac_DM_B11_only_typed_text_is_asked_about(part: Part) -> None:
+    """A web page or a document is not the person's typing: its "rose" is a word as written."""
+    out = ask([part, Part("Rose is here.")], table=ROSE)
+    assert out.parts[0].text == "rose and [PERSON_1]. "
+    assert unsure(out) == []
+
+
+def test_ac_DM_B11_a_locked_name_is_hidden_without_a_question() -> None:
+    locked = privacy.Policy(locked=privacy.policy().locked | {"PERSON"})
+    out = ask([Part("Tell rose to sign.")], table=ROSE, policy=locked)
+    assert (out.parts[0].text, unsure(out)) == ("Tell [PERSON_1] to sign.", [])
 
 
 def test_ac_DM_T12_a_value_that_cannot_be_hidden_stops_the_send(

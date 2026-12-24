@@ -11,14 +11,17 @@ back in the answer.
 A message can be made of ``Part``s, each with its own rule: typed text, a page of a document,
 a web page (Document masking specs B7). Before the request is returned it is searched once more
 for every value it hides, however it is spaced, cased or joined (B11): a copy that was missed is
-hidden, and if one is still there after that nothing is sent (``Leak``).
+hidden, and if one is still there after that nothing is sent (``Leak``). A copy of a hidden name
+the person typed in lower case ("ask rossi") goes as written, unless they chose to hide that copy
+(``Unsure``).
 """
 
+import hashlib
 import html
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 
 import aios_backend.privacy.rules as rules_module
@@ -31,6 +34,7 @@ from aios_backend.privacy.detect import (
     find,
     generalised_age,
 )
+from aios_backend.privacy.entities import not_names
 from aios_backend.privacy.rules import Policy, switched_off
 
 INSTRUCTION = (
@@ -85,6 +89,40 @@ class MaskedPart:
     message: int
     text: str
     found: "list[Found]"
+    unsure: "list[Unsure]" = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Unsure:
+    """A copy of a hidden name typed without its capital ("ask rossi", "pay the bill"). The names
+    model reads names by their capitals, so only the person can tell it from a word. Most are the
+    word (C4): it goes as written, unless they chose to hide this copy (``Policy.hide_here``)."""
+
+    id: str  # ``occurrence``: the same for the same words around it, in later requests too
+    start: int  # in its part
+    end: int
+    value: str  # as written
+    name: str  # the hidden name it may be
+    key: str | None  # its placeholder when the person hid it; None: sent as written
+    before: str
+    after: str
+
+
+# Characters of context on each side of an ``Unsure`` copy: what the window shows, and what tells
+# copies apart.
+AROUND = 40
+
+
+def _around(text: str, start: int, end: int) -> tuple[str, str]:
+    return text[max(0, start - AROUND) : start], text[end : end + AROUND]
+
+
+def occurrence(text: str, start: int, end: int) -> str:
+    """Which copy it is: the word with the words around it, so the person's choice holds for this
+    copy alone, and again when its message goes with the next question."""
+    return hashlib.sha256(
+        "\0".join((text[start:end], *_around(text, start, end))).encode()
+    ).hexdigest()[:32]
 
 
 def _in_address(before: str) -> bool:
@@ -416,14 +454,14 @@ def mask(
     # The last check (B11): copies of a hidden value the finders missed, because of a line break,
     # double spaces or joining marks.
     allowed = {a.strip().casefold() for a in rules.allow}
-    checked = _plain_values(
-        {
-            value: category
-            for value, category in more.items()
-            if rules.fixed(category, value)
-            or (category not in rules.off and value.strip().casefold() not in allowed)
-        }
-    )
+
+    def hides(category: str, value: str) -> bool:
+        return rules.fixed(category, value) or (
+            category not in rules.off and value.strip().casefold() not in allowed
+        )
+
+    hidden = {value: category for value, category in more.items() if hides(category, value)}
+    checked = _plain_values(hidden)
     repaired = 0
     for i, text in enumerate(texts):
         missed = [
@@ -441,6 +479,52 @@ def mask(
             shown = [n for n in range(start, end) if text[n].isalnum()]
             if not all(any(s.start <= n < s.end for s in found[i]) for n in shown):
                 raise Leak("a hidden value is still in the request")
+
+    # A hidden name typed otherwise than it is written ("ask rossi"): the last check and B10
+    # leave a one-word name to the finders, which read names by their capitals. So is the surname
+    # of a hidden name that linking left out because the text writes it in lower case (C4). Such a
+    # copy goes as written and is listed, so the person can hide it. Only typed text: a page or a
+    # document is prose.
+    typed = [i for i, (_, part) in enumerate(units) if not part.light and part.finds is None]
+    lower = {  # written in lower case or in capitals: a copy that may be doubtful
+        w.casefold() for i in typed for w in _LETTERS.findall(texts[i]) if not w.istitle()
+    }
+    words: dict[str, tuple[str, str, str]] = {}  # folded -> (as the name writes it, name, kind)
+    for value, category in (*hidden.items(), *seen.items()):
+        one_word = category in ENTITY_CATEGORIES and len(value.split()) == 1
+        if one_word and hides(category, value) and not sendable(category, value):
+            words.setdefault(value.strip().casefold(), (value.strip(), value, category))
+    # Linking again without the words in lower case, only for the hidden names it could change.
+    close = {
+        n: c
+        for n, c in seen.items()
+        if n in hidden and any(w.casefold() in lower for w in n.split())
+    }
+    for form, (name, category) in names.linked(close, (), stored.values()).items():
+        if " " not in form and form not in forms and (name in hidden or name == form):  # shared
+            words.setdefault(form.casefold(), (form, name, category))
+    words = {w: v for w, v in words.items() if w in lower and w.isalpha() and w not in not_names()}
+    doubts: list[list[Unsure]] = [[] for _ in units]
+    if words:
+        lowered = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, words))})(?!\w)", re.IGNORECASE)
+        for i in typed:
+            text, hits = texts[i], []
+            for m in lowered.finditer(text):
+                (start, end), word = m.span(), words.get(m.group().casefold())
+                if word is None or m.group() == word[0]:
+                    continue  # as the name writes it: the finders decided (B10, C4)
+                if any(s.start < end and start < s.end for s in found[i]):
+                    continue
+                _spelt, name, category = word
+                there = occurrence(text, start, end)
+                if rules.fixed(category, name) or there in rules.hide_here:
+                    hits.append((start, end, name, category))
+                    spelling.setdefault(fold(category, m.group()), canon(category, name))
+                if not rules.fixed(category, name):  # a locked name is not asked about
+                    left, right = _around(text, start, end)
+                    name = canon(category, name)
+                    doubts[i].append(Unsure(there, start, end, m.group(), name, None, left, right))
+            found[i] = _repair(found[i], hits)
 
     used = _taken(contents)
     by_value: dict[tuple[str, str], str] = {}
@@ -483,7 +567,7 @@ def mask(
     counted: set[str] = set()
     sent_seen: set[tuple[str, str]] = set()
     masked_contents = [""] * len(contents)
-    for (index, part), spans in zip(units, found, strict=True):
+    for (index, part), spans, unsure in zip(units, found, doubts, strict=True):
         text, before = part.text, len(out.found)
         pieces: list[str] = []
         last = 0
@@ -518,7 +602,9 @@ def mask(
         if _written_otherwise(_PLACEHOLDER.sub("\0", sent), checked):
             raise Leak("a hidden value is still in the request")
         masked_contents[index] += sent
-        out.parts.append(MaskedPart(part, index, sent, out.found[before:]))
+        keys = {(f.start, f.end): f.key for f in out.found[before:]}
+        unsure = [replace(u, key=keys.get((u.start, u.end))) for u in unsure]
+        out.parts.append(MaskedPart(part, index, sent, out.found[before:], unsure))
 
     if masked_contents == contents:
         out.messages = [dict(m) for m in messages]

@@ -159,7 +159,8 @@ class MaskingValue(Base):
     value: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(32))
     placeholder: Mapped[str | None] = mapped_column(String(48), nullable=True)  # "PERSON_1"
-    # "send": always send in this conversation; "hide": hidden by the person ("Hide this").
+    # "send": always send in this conversation; "hide": hidden by the person ("Hide this");
+    # "hide_copy": one copy of a name typed in lower case, hidden ("Hide this one"); value: its id.
     choice: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 

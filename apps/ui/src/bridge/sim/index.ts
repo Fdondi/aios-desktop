@@ -1050,6 +1050,7 @@ export const simBridge: AiosBridge = {
     stop: async () => fail("not_generating"),
     maskingPreview: async () => ({ applies: false, messages: [], details: [], hidden: 0, sent: 0, counts: {}, password: false }),
     maskingChoice: async () => undefined,
+    maskingCopy: async () => undefined,
     maskingRecord: async () => fail("masking_record_not_found"),
     // Checks across many files need the local model and the library: the desktop app only.
     startCheck: async () => fail("no_check_offered"),

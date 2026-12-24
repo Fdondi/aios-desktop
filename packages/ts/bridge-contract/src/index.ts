@@ -1430,6 +1430,23 @@ export const MaskBlocked = z.object({
 });
 export type MaskBlocked = z.infer<typeof MaskBlocked>;
 
+/** A copy of a hidden name typed in lower case ("ask rossi"): the name or the word? It goes as
+ * written unless the person hides this copy ("Hide this one"). */
+export const MaskUnsure = z.object({
+  id: z.string(),
+  value: z.string(),
+  /** The hidden name it may be. */
+  name: z.string(),
+  /** Its placeholder when hidden; null: sent as written. */
+  key: z.string().nullable(),
+  before: z.string(),
+  after: z.string(),
+});
+export type MaskUnsure = z.infer<typeof MaskUnsure>;
+
+/** ``MaskUnsure.id``. */
+export const MaskCopyId = z.string().regex(/^[0-9a-f]{32}$/);
+
 export const MaskPreview = z.object({
   applies: z.boolean(),
   /** AIOS answers it itself on this computer: nothing is sent, so nothing is asked. */
@@ -1448,6 +1465,8 @@ export const MaskPreview = z.object({
   part_tokens: z.number().int().optional(),
   left_out: z.number().int().optional(),
   blocked: z.array(MaskBlocked).optional(),
+  /** Copies of a hidden name typed in lower case, in the question and the documents shown. */
+  unsure: z.array(MaskUnsure).optional(),
 });
 export type MaskPreview = z.infer<typeof MaskPreview>;
 
@@ -2027,6 +2046,8 @@ export interface AiosBridge {
     maskingPreview(id: string, input: MaskPreviewInput): Promise<MaskPreview>;
     /** "Always send in this conversation" (send), "Hide this" (hide), or back to AIOS (null). */
     maskingChoice(id: string, value: string, choice: MaskChoice): Promise<void>;
+    /** "Hide this one" (true) for one copy of a name typed in lower case, or send it as written. */
+    maskingCopy(id: string, copy: string, hide: boolean): Promise<void>;
     /** What a sent message looked like when it left this computer. */
     maskingRecord(id: string, messageId: string): Promise<MaskRecord>;
     /** GET /conversations/{id}/generation: answering now, its phase and the answer so far. */

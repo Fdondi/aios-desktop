@@ -4852,6 +4852,26 @@
         "title": "MaskChoiceIn",
         "type": "object"
       },
+      "MaskCopyIn": {
+        "description": "Hide one copy of a name typed in lower case (``MaskUnsure.id``), or send it as written.",
+        "properties": {
+          "hide": {
+            "title": "Hide",
+            "type": "boolean"
+          },
+          "id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hide"
+        ],
+        "title": "MaskCopyIn",
+        "type": "object"
+      },
       "MaskDetail": {
         "description": "One private detail found, with its real value (shown only on this computer).",
         "properties": {
@@ -5224,6 +5244,13 @@
           "sent": {
             "title": "Sent",
             "type": "integer"
+          },
+          "unsure": {
+            "items": {
+              "$ref": "#/components/schemas/MaskUnsure"
+            },
+            "title": "Unsure",
+            "type": "array"
           }
         },
         "required": [
@@ -5376,6 +5403,52 @@
           "text"
         ],
         "title": "MaskSegment",
+        "type": "object"
+      },
+      "MaskUnsure": {
+        "description": "A copy of a hidden name typed in lower case (\"ask rossi\"): it may be the name or the word.\nIt goes as written unless the person hides this copy (\"Hide this one\").",
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "string"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "value",
+          "name",
+          "key",
+          "before",
+          "after"
+        ],
+        "title": "MaskUnsure",
         "type": "object"
       },
       "MaskingCategory": {
@@ -12035,6 +12108,51 @@
           }
         },
         "summary": "Always send a detail in this conversation, or hide it (Hide this)",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/conversations/{conversation_id}/masking/copies": {
+      "put": {
+        "operationId": "masking_copy_conversations__conversation_id__masking_copies_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaskCopyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hide one copy of a name typed in lower case, or send it as written",
         "tags": [
           "chat"
         ]
