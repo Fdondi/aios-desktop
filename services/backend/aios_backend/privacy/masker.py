@@ -438,7 +438,7 @@ def mask(
     # this request may be a form of a name and get that name's.
     for key, value in stored.items():
         spelling.setdefault(fold(_category_of(key), value), value)
-    forms = names.linked(seen, texts, stored.values())
+    forms = names.linked(seen, stored.values())
     for form, (name, category) in forms.items():
         spelling.setdefault(fold(category, form), canon(category, name))
     for value, category in seen.items():
@@ -481,33 +481,26 @@ def mask(
                 raise Leak("a hidden value is still in the request")
 
     # A hidden name typed otherwise than it is written ("ask rossi"): the last check and B10
-    # leave a one-word name to the finders, which read names by their capitals. So is the surname
-    # of a hidden name that linking left out because the text writes it in lower case (C4). Such a
-    # copy goes as written and is listed, so the person can hide it. Only typed text: a page or a
-    # document is prose.
-    typed = [i for i, (_, part) in enumerate(units) if not part.light and part.finds is None]
+    # leave a one-word name to the finders, which read names by their capitals, and linking
+    # spreads a surname only as written (C4). Such a copy goes as written and is listed, so the
+    # person can hide it. Only typed text: a page or a document is prose.
+    typed_parts = [i for i, (_, p) in enumerate(units) if not p.light and p.finds is None]
     lower = {  # written in lower case or in capitals: a copy that may be doubtful
-        w.casefold() for i in typed for w in _LETTERS.findall(texts[i]) if not w.istitle()
+        w.casefold() for i in typed_parts for w in _LETTERS.findall(texts[i]) if not w.istitle()
     }
     words: dict[str, tuple[str, str, str]] = {}  # folded -> (as the name writes it, name, kind)
     for value, category in (*hidden.items(), *seen.items()):
         one_word = category in ENTITY_CATEGORIES and len(value.split()) == 1
         if one_word and hides(category, value) and not sendable(category, value):
             words.setdefault(value.strip().casefold(), (value.strip(), value, category))
-    # Linking again without the words in lower case, only for the hidden names it could change.
-    close = {
-        n: c
-        for n, c in seen.items()
-        if n in hidden and any(w.casefold() in lower for w in n.split())
-    }
-    for form, (name, category) in names.linked(close, (), stored.values()).items():
-        if " " not in form and form not in forms and (name in hidden or name == form):  # shared
+    for form, (name, category) in forms.items():  # the surname of a hidden name
+        if " " not in form and (name in hidden or name == form):  # name == form: two share it
             words.setdefault(form.casefold(), (form, name, category))
     words = {w: v for w, v in words.items() if w in lower and w.isalpha() and w not in not_names()}
     doubts: list[list[Unsure]] = [[] for _ in units]
     if words:
         lowered = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, words))})(?!\w)", re.IGNORECASE)
-        for i in typed:
+        for i in typed_parts:
             text, hits = texts[i], []
             for m in lowered.finditer(text):
                 (start, end), word = m.span(), words.get(m.group().casefold())

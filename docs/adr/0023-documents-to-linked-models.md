@@ -73,11 +73,15 @@ kept both kinds of text on this computer until D1.
   says, such a copy goes as written. Allow once lists each one in its sentence, and "Hide this one"
   hides that copy only, in this request and whenever its message goes again (kept with the
   conversation as the copy's id: the word and the 40 characters on each side). This covers a
-  one-word name, even one only the names model found (B10), and the surname of a hidden name
-  that linking leaves out because the text writes it in lower case. It covers typed text only: a
-  document or a web page is not the person's typing. A word in the common-word list ("may") is
-  never listed, and a name the organisation locks is hidden without a question. Voice mode asks
-  nothing, so there the copy goes as written.
+  one-word name, even one only the names model found (B10), and the surname of a hidden name. It
+  covers typed text only: a document or a web page is not the person's typing. A word in the
+  common-word list ("may") is never listed, and a name the organisation locks is hidden without a
+  question. Voice mode asks nothing, so there the copy goes as written.
+- C4: a capitalised surname of a known name is hidden alone too ("Maria Rose grows a rose. Ms
+  Rose waters it": both "Rose" are hidden), where C4 leaves May, Rose or Bill alone as written.
+  A capital is taken as a name: the text also writing the word in lower case changes nothing, and
+  the copy in lower case is the person's to hide (above). Only a surname in the common-word list
+  (stop words, "May") is not spread, so "May I ask" stays as written.
 - B12: the send builds the request again and compares it with what was shown, rather than sending
   the kept result: web pages are fetched after Allow once, so part of the request does not exist
   then.

@@ -155,7 +155,7 @@ def test_ac_DM_the_leak_check_leaves_other_words(text: str) -> None:
         ("Signed by A.Rose.", "Signed by [PERSON_1]."),
         ("Signed by A.Rose. She likes a rose.", "Signed by [PERSON_1]. She likes a rose."),
         ("Signed by A.\nRose. She likes a rose.", "Signed by [PERSON_1]. She likes a rose."),
-        ("Signed by A Rose. She likes a rose.", None),  # no dot: only the names model can tell
+        ("Signed by A Rose. She likes a rose.", "Signed by A [PERSON_1]. She likes a rose."),
         ("He gave her a rose.", None),
         ("The sun rose. A rose is red.", None),
         ("A question arose.", None),
