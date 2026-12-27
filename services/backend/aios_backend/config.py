@@ -42,6 +42,7 @@ PROFILE_ENV = "AIOS_ENV"
 DEV_DIR = Path(__file__).resolve().parents[1] / ".dev"  # services/backend/.dev
 # This computer's settings for running from source, gitignored like the rest of ``DEV_DIR``.
 # {"shipped": true}: start on an OS whose port does not ship yet (``shipped_platform``).
+# {"offline_cloud": true}: testing mode, a linked cloud model answers here (``testing_mode``).
 LOCAL = DEV_DIR / "local.json"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEV_DB_KEY = "de" * 32  # 256-bit hex; development data only
@@ -216,19 +217,36 @@ def company_file(profile: Profile) -> Path | None:
     return None
 
 
+def local_settings() -> dict[str, object]:
+    """``LOCAL``, from source only: the installed backend is frozen and never reads it. Empty
+    when there is no file; a file that is not a JSON object is ignored, and said so on stderr."""
+    if getattr(sys, "frozen", False):
+        return {}
+    try:
+        local = json.loads(LOCAL.read_text("utf-8"))
+    except OSError:
+        return {}
+    except ValueError:
+        local = None
+    if not isinstance(local, dict):
+        sys.stderr.write(f'backend: {LOCAL} is not JSON like {{"shipped": true}}; ignored\n')
+        return {}
+    return local
+
+
 def shipped_platform() -> platforms.Platform:
     """``platforms.require_shipped()``, except from source when ``LOCAL`` says
     ``{"shipped": true}``: this OS's port then runs before it ships, so a developer can try it
-    (``pnpm dev:desktop`` on Linux before its security review, B14). The installed backend is
-    frozen and never reads the file."""
-    if not getattr(sys, "frozen", False):
-        try:
-            local = json.loads(LOCAL.read_text("utf-8"))
-        except (OSError, ValueError):
-            local = None
-        if isinstance(local, dict) and local.get("shipped") is True:
-            return platforms.current()
+    (``pnpm dev:desktop`` on Linux before its security review, B14)."""
+    if local_settings().get("shipped") is True:
+        return platforms.current()
     return platforms.require_shipped()
+
+
+def offline_cloud() -> bool:
+    """Testing mode (``testing_mode``), from source when ``LOCAL`` says ``{"offline_cloud":
+    true}``."""
+    return local_settings().get("offline_cloud") is True
 
 
 def load(profile: Profile | str | None = None) -> Settings:

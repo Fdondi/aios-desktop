@@ -24,11 +24,11 @@ from collections.abc import Callable
 import psutil
 import uvicorn
 
-from aios_backend import linked_config
+from aios_backend import linked_config, testing_mode
 from aios_backend.apps.chat.answers import AnswerSource
 from aios_backend.checks import Checks
 from aios_backend.company import CompanyModels
-from aios_backend.config import Profile, Settings, load, shipped_platform
+from aios_backend.config import Profile, Settings, load, offline_cloud, shipped_platform
 from aios_backend.digests import Digests
 from aios_backend.gateway.app import create_gateway_app
 from aios_backend.linked import LinkedResources
@@ -119,7 +119,8 @@ async def serve(
     gateway_port: int | None = None
     engine_side = app.state.answers
     company_side = _company_side(settings)
-    resource_side = LinkedResources()  # answers only while a resource is linked
+    # Answers only while a resource is linked; in testing mode, here and offline.
+    resource_side = testing_mode.EchoLinked() if offline_cloud() else LinkedResources()
     # R-7: pictures and videos come from the same company server's media service, and videos also
     # from a linked video resource (fal.ai), only while it is linked.
     media_side = MediaSides(
@@ -197,6 +198,9 @@ def main() -> None:
         sys.exit(EXIT_KEYSTORE)
     settings = load(Profile.DESKTOP)
     configure_logging(settings)
+    if offline_cloud():  # from source only, before the app reads linked.check
+        testing_mode.stand_ins()
+        sys.stderr.write("backend: testing mode: linked cloud models answer offline\n")
     db = Database(settings)
     try:
         migrate.upgrade(db)  # synchronous, before the event loop starts
