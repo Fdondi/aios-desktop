@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import getpass
 import json
+import re
 import secrets
 import sys
 from collections.abc import Iterator
@@ -147,9 +148,14 @@ def cmd_serve(args: argparse.Namespace) -> int:
 class EchoAnswers:
     """End-to-end tests only (``serve-e2e --echo``): answers by repeating the question, so chat,
     evidence and search can be tested before the local engine exists. Never used by backend.exe.
-    The model id ``e2e-removed`` stands for an AI model that is no longer installed."""
+    The model id ``e2e-removed`` stands for an AI model that is no longer installed. A linked
+    cloud model answers the same way, repeating what it received (masked), once one is linked."""
 
     def model(self, provider: str, model_id: str | None) -> ModelInfo | None:
+        from aios_backend import linked_config
+
+        if provider == "resource" and linked_config.any_linked():
+            return ModelInfo(model_id or "e2e-linked", 131_072, "e2e-echo")
         if provider != "local" or model_id == "e2e-removed":
             return None
         return ModelInfo(model_id=model_id or "e2e-echo", context_length=4096, runtime="e2e-echo")
@@ -158,6 +164,47 @@ class EchoAnswers:
         question = messages[-1]["content"] if messages else ""
         yield "You said: "
         yield question
+
+
+# Made-up people the end-to-end names finder knows, as written (``offline_stand_ins``).
+E2E_PEOPLE = ("Marco Rossi", "Sara Bianchi")
+
+
+def offline_stand_ins() -> None:
+    """The window tests only (``serve-e2e --echo --offline``), so the app can be used as a person
+    uses it with nothing leaving this computer and nothing written to its key store: an AI model
+    is installed (``EchoAnswers`` answers for it), the allowlist refuses every address (prices,
+    search, providers), a linked key is checked by its form only and kept in memory, and the
+    names model is a finder that knows ``E2E_PEOPLE``. Never used by backend.exe."""
+    from datetime import UTC, datetime
+
+    from aios_backend import linked, linked_config, net
+    from aios_backend.apps.models import repository as models
+    from aios_backend.apps.models.models import InstalledModel
+    from aios_backend.privacy import rules
+
+    echo = InstalledModel(
+        id="e2e-echo",
+        name="Echo (tests)",
+        tier="small",
+        file_path="",
+        artifact_digest="0" * 64,
+        size_bytes=0,
+        context_length=4096,
+        licence="none",
+        source="offline",
+        installed_at=datetime.now(UTC),
+    )
+    models.installed = lambda session: [echo]
+    net.Allowlist.allows = lambda self, url: False  # type: ignore[method-assign]
+    keys: dict[str, str] = {}
+    vars(linked_config).update(  # where linked_config keeps the key store's functions
+        get_secret=keys.get, set_secret=keys.__setitem__, delete_secret=lambda n: keys.pop(n, None)
+    )
+    linked.check = lambda resource_id, key, **client: None
+    linked.chat_models = lambda resource_id, key, **client: linked_config.model_ids(resource_id)
+    people = re.compile("|".join(map(re.escape, E2E_PEOPLE)))
+    rules.ENTITIES = lambda text: [(m.start(), m.end(), "PERSON") for m in people.finditer(text)]
 
 
 def cmd_serve_e2e(args: argparse.Namespace) -> int:
@@ -184,6 +231,8 @@ def cmd_serve_e2e(args: argparse.Namespace) -> int:
     db = Database(settings)
     migrate.upgrade(db)
     answers = EchoAnswers() if args.echo else None
+    if args.echo and args.offline:
+        offline_stand_ins()
     asyncio.run(serve(settings, db, hs.api_port, answers=answers, local=False))
     return 0
 
@@ -451,6 +500,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("serve-e2e", help="throw-away backend for end-to-end tests (test profile)")
     p.add_argument("--data", required=True, help="empty folder for the test database and files")
     p.add_argument("--echo", action="store_true", help="answer messages by echoing them (no model)")
+    p.add_argument(
+        "--offline",
+        action="store_true",
+        help="with --echo: stand-ins for all that would leave this computer (window tests)",
+    )
     p.set_defaults(func=cmd_serve_e2e)
 
     p = sub.add_parser("openapi", help="write contracts/local-api/openapi.json")
