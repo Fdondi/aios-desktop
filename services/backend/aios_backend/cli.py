@@ -172,37 +172,15 @@ E2E_PEOPLE = ("Marco Rossi", "Sara Bianchi")
 
 def offline_stand_ins() -> None:
     """The window tests only (``serve-e2e --echo --offline``), so the app can be used as a person
-    uses it with nothing leaving this computer and nothing written to its key store: an AI model
-    is installed (``EchoAnswers`` answers for it), the allowlist refuses every address (prices,
-    search, providers), a linked key is checked by its form only and kept in memory, and the
-    names model is a finder that knows ``E2E_PEOPLE``. Never used by backend.exe."""
-    from datetime import UTC, datetime
-
-    from aios_backend import linked, linked_config, net
-    from aios_backend.apps.models import repository as models
-    from aios_backend.apps.models.models import InstalledModel
+    uses it with nothing leaving this computer and nothing written to its key store: the
+    allowlist refuses every address (prices, search, providers), linking a chat model asks no
+    provider and keeps its key in memory (``testing_mode.stand_ins``), and the names model is a
+    finder that knows ``E2E_PEOPLE``. No AI model is installed. Never used by backend.exe."""
+    from aios_backend import net, testing_mode
     from aios_backend.privacy import rules
 
-    echo = InstalledModel(
-        id="e2e-echo",
-        name="Echo (tests)",
-        tier="small",
-        file_path="",
-        artifact_digest="0" * 64,
-        size_bytes=0,
-        context_length=4096,
-        licence="none",
-        source="offline",
-        installed_at=datetime.now(UTC),
-    )
-    models.installed = lambda session: [echo]
     net.Allowlist.allows = lambda self, url: False  # type: ignore[method-assign]
-    keys: dict[str, str] = {}
-    vars(linked_config).update(  # where linked_config keeps the key store's functions
-        get_secret=keys.get, set_secret=keys.__setitem__, delete_secret=lambda n: keys.pop(n, None)
-    )
-    linked.check = lambda resource_id, key, **client: None
-    linked.chat_models = lambda resource_id, key, **client: linked_config.model_ids(resource_id)
+    testing_mode.stand_ins()
     people = re.compile("|".join(map(re.escape, E2E_PEOPLE)))
     rules.ENTITIES = lambda text: [(m.start(), m.end(), "PERSON") for m in people.finditer(text)]
 
