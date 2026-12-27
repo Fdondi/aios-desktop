@@ -40,6 +40,9 @@ from aios_common import paths, platforms
 APP_VERSION = "0.1.0"  # also in pyproject.toml and apps/desktop/package.json
 PROFILE_ENV = "AIOS_ENV"
 DEV_DIR = Path(__file__).resolve().parents[1] / ".dev"  # services/backend/.dev
+# This computer's settings for running from source, gitignored like the rest of ``DEV_DIR``.
+# {"shipped": true}: start on an OS whose port does not ship yet (``shipped_platform``).
+LOCAL = DEV_DIR / "local.json"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEV_DB_KEY = "de" * 32  # 256-bit hex; development data only
 TEST_DB_KEY = "00" * 32
@@ -219,12 +222,27 @@ def company_file(profile: Profile) -> Path | None:
     return None
 
 
+def shipped_platform() -> platforms.Platform:
+    """``platforms.require_shipped()``, except from source when ``LOCAL`` says
+    ``{"shipped": true}``: this OS's port then runs before it ships, so a developer can try it
+    (``pnpm dev:desktop`` on Linux before its security review, B14). The installed backend is
+    frozen and never reads the file."""
+    if not getattr(sys, "frozen", False):
+        try:
+            local = json.loads(LOCAL.read_text("utf-8"))
+        except (OSError, ValueError):
+            local = None
+        if isinstance(local, dict) and local.get("shipped") is True:
+            return platforms.current()
+    return platforms.require_shipped()
+
+
 def load(profile: Profile | str | None = None) -> Settings:
     """Settings for ``profile`` (default: $AIOS_ENV, else dev)."""
     chosen = Profile(profile or os.environ.get(PROFILE_ENV) or Profile.DEV)
 
     if chosen is Profile.DESKTOP:
-        platforms.require_shipped()  # only on an OS AIOS ships for (docs/platforms.md)
+        shipped_platform()  # only on an OS AIOS ships for (docs/platforms.md)
         paths.ensure_dirs()
         return with_company(
             Settings(
