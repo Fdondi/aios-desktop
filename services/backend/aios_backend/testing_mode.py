@@ -33,7 +33,7 @@ def stand_ins() -> None:
             return linked_config.model_ids(resource_id)
         return models(resource_id, key, **client)
 
-    linked.check, linked.chat_models = offline_check, offline_models  # type: ignore[assignment]
+    linked.check, linked.chat_models = offline_check, offline_models
 
 
 class EchoLinked(linked.LinkedResources):
