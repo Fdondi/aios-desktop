@@ -191,7 +191,7 @@ export function KnowledgeButton({ conversationId, disabled, onCompanyServer }: {
                           <span className="min-w-0 flex-1">
                             <span className="flex min-w-0 items-center gap-1.5">
                               <span className="min-w-0 truncate text-sm leading-5 text-ink">{d.name}</span>
-                              {d.own_level && d.level && <LevelChip level={d.level} size="xs" />}
+                              {d.own_level && d.level && d.level !== folderLevel(folder, docs) && <LevelChip level={d.level} size="xs" />}
                             </span>
                             <span className="block truncate text-xs leading-4.5 text-ink-50 tabular">{d.pages ? `${d.kind} · ${pluralise(d.pages, 'page')}` : d.kind}</span>
                           </span>

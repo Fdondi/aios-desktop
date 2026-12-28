@@ -281,8 +281,8 @@ class KnowledgeDoc(Timestamps, Base):
     # document read before is read again once, at start-up, from its encrypted copy.
     text_format: Mapped[int] = mapped_column(Integer, default=3, server_default="1")
     # Security levels (spec v1.0, B4): the document's own level when it was raised above its
-    # collection (R13: never below it); None while it follows the collection. ``level_by``: who
-    # set it, person (the window) or aios (a saved result from its sources, B9, B10).
+    # collection; None while it follows the collection. A collection that reaches it does not
+    # erase it: it counts again once the collection is lowered. ``level_by``: who set it, person (the window) or aios (a saved result from its sources, B9, B10).
     level: Mapped[str | None] = mapped_column(String(32), nullable=True)
     level_by: Mapped[str | None] = mapped_column(String(16), nullable=True)
 

@@ -1060,9 +1060,9 @@ export const api = {
       }
     },
     /** A collection's level (F2, F3): raising at once, lowering after the window asked. */
-    setCollectionLevel: async (name: string, level: SecurityLevel, confirmed = false): Promise<KnowledgeCollectionInfo[] | null> => {
+    setCollectionLevel: async (name: string, level: SecurityLevel, confirmed = false, removeOwn: string[] = []): Promise<KnowledgeCollectionInfo[] | null> => {
       try {
-        const out = await bridge().knowledge.setCollectionLevel(name, level, confirmed)
+        const out = await bridge().knowledge.setCollectionLevel(name, level, confirmed, removeOwn)
         // The lists follow in the background: the window does not wait for Activity to reload.
         void Promise.all([refreshKnowledge(), refreshEvents()]).catch(() => undefined)
         return out

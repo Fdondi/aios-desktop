@@ -88,7 +88,9 @@ def security_levels() -> LevelsOut:
     summary="Set a collection's security level; lowering needs the window's confirmation",
 )
 def set_collection_level(body: CollectionLevelIn, session: DbSession) -> list[CollectionOut]:
-    return service.set_collection_level(session, body.name, body.level, body.confirmed)
+    return service.set_collection_level(
+        session, body.name, body.level, body.confirmed, body.remove_own
+    )
 
 
 @router.put(

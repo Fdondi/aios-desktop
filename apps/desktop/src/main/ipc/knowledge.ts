@@ -81,12 +81,13 @@ export const knowledgeHandlers: Record<string, Handler> = {
   // Security levels (v1.0): raising takes effect at once; a lowering is refused by the backend
   // without the confirmation the window sets after it asked (R12).
   "knowledge.levels": async (b) => SecurityLevels.parse(await b.client.request("GET", "/knowledge/levels")),
-  "knowledge.setCollectionLevel": async (b, name, level, confirmed) =>
+  "knowledge.setCollectionLevel": async (b, name, level, confirmed, removeOwn) =>
     z.array(KnowledgeCollectionInfo).parse(
       await b.client.request("PUT", "/knowledge/collections/level", {
         name: z.string().min(1).max(260).parse(name),
         level: SecurityLevel.parse(level),
         confirmed: z.boolean().optional().parse(confirmed) ?? false,
+        remove_own: z.array(Id).optional().parse(removeOwn) ?? [],
       }),
     ),
   "knowledge.setDocLevel": async (b, id, level, confirmed) =>

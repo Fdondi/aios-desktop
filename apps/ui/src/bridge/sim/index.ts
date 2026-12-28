@@ -1219,15 +1219,12 @@ export const simBridge: AiosBridge = {
       })),
       lowest: null,
     }),
-    setCollectionLevel: async (name, level, confirmed) => {
+    setCollectionLevel: async (name, level, confirmed, removeOwn = []) => {
       if (!simChoosable(level)) fail("level_not_allowed");
       const before = state.collectionLevels.get(name) ?? "secret";
-      if (simRank(level) < simRank(before) && !confirmed) fail("confirmation_required");
+      if ((simRank(level) < simRank(before) || removeOwn.length) && !confirmed) fail("confirmation_required");
       state.collectionLevels.set(name, level);
-      for (const d of state.knowledge.filter((x) => x.collection === name)) {
-        const own = state.docLevels.get(d.id);
-        if (own && simRank(own) <= simRank(level)) state.docLevels.delete(d.id);
-      }
+      for (const id of removeOwn) state.docLevels.delete(id);
       // R15: levels and a count, no names.
       if (level !== before)
         record("knowledge_level_changed", {
@@ -1244,8 +1241,8 @@ export const simBridge: AiosBridge = {
       const before = simDocLevel(doc).level;
       const after = level && simRank(level) > simRank(collection) ? level : collection;
       if (simRank(after) < simRank(before) && !confirmed) fail("confirmation_required");
-      if (after === collection) state.docLevels.delete(id);
-      else state.docLevels.set(id, after);
+      if (level) state.docLevels.set(id, level);
+      else state.docLevels.delete(id);
       if (after !== before)
         record("knowledge_level_changed", { actor: "user", payload: { scope: "document", from: before, to: after, documents: 1, by: "user" } });
       return { ...doc, ...simDocLevel(doc) };

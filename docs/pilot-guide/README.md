@@ -49,7 +49,9 @@ answers come from an AI model that runs here too. Nothing leaves the computer un
   is never used by Auto; choose its documents yourself. CONFIDENTIAL also lets answers written
   from it go to your organisation's AI server. Raising a level takes effect at once; lowering
   asks first and is listed in Activity. One document can be raised above its collection from its
-  row menu. RESTRICTED and GENERAL RELEASE are shown but cannot be chosen in this version. The
+  row menu. It keeps that level when you change the collection, unless you remove it: AIOS lists
+  such documents first, and an info mark shows a level that has no effect for now. RESTRICTED
+  and GENERAL RELEASE are shown but cannot be chosen in this version. The
   levels are your own or your organisation's marking: AIOS is not approved to hold government
   classified information.
 - **Add skills to my AI:** add a skill (for example Meeting minutes or Chart maker) and switch

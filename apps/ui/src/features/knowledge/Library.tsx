@@ -22,7 +22,7 @@ import { api } from '@/lib/api'
 import { Switch } from '@/components/ui/fields'
 import type { KnowledgeCollectionInfo } from '@aios/bridge-contract'
 import { LevelChip, type SecurityLevel } from '@/components/ui/chips'
-import { autoAgainLine, CollectionLevel, collectionLevelOf, DocLevelDialog, LEVEL_LINES } from './Levels'
+import { autoAgainLine, CollectionLevel, collectionLevelOf, DocLevelDialog, LEVEL_LINES, RedundantLevel } from './Levels'
 
 /** Everything, one kind of document, or the ones AIOS could not read. */
 export type LibraryFilter = 'all' | 'failed' | `kind:${string}`
@@ -437,7 +437,7 @@ function GroupBlock({ group, heads, narrowed, query, leaving, autoUse, onAutoUse
           <Switch checked={autoUse && !topSecret} disabled={topSecret} onCheckedChange={onAutoUse} aria-label={`Use ${group.name} automatically`} />
           {autoUse && !topSecret ? 'Used by Auto' : 'Left out of Auto'}
         </label>
-        <CollectionLevel name={group.name} level={level} documents={info?.documents ?? group.all.length} locked={info?.set_by_organisation} onChanged={onLevel} />
+        <CollectionLevel name={group.name} level={level} docs={group.all} documents={info?.documents ?? group.all.length} locked={info?.set_by_organisation} onChanged={onLevel} />
         {where && (
           <span className="ml-auto min-w-0 truncate font-mono text-xs leading-5 tracking-[0.02em] text-ink-50" title={isPath(where) ? `The originals are in ${where}` : undefined}>
             {where}
@@ -534,6 +534,7 @@ function DocRow({ doc, query, leaving, collectionLevel, onAsk, onOriginal, onRem
                   )}
                 </span>
                 {raised && <LevelChip level={raised} size="xs" />}
+                <RedundantLevel doc={doc} collectionLevel={collectionLevel} />
               </div>
               {saved ? (
                 <SavedLine doc={doc} />
@@ -582,7 +583,7 @@ function DocRow({ doc, query, leaving, collectionLevel, onAsk, onOriginal, onRem
           </div>
 
           {saved && <SavedResultDialog docId={doc.id} open={showSaved} onOpenChange={setShowSaved} />}
-          {showLevel && <DocLevelDialog open={showLevel} onOpenChange={setShowLevel} docId={doc.id} name={doc.name} collectionLevel={collectionLevel} own={raised} />}
+          {showLevel && <DocLevelDialog open={showLevel} onOpenChange={setShowLevel} docId={doc.id} name={doc.name} collectionLevel={collectionLevel} own={doc.own_level ?? null} />}
           <Reveal open={failed}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pb-3 pl-[64px] pr-4">
               <p className="min-w-0 flex-1 basis-72 text-sm leading-5 text-ink-soft">{problem ?? 'AIOS could not read this document.'}</p>

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronDown, Lock } from 'lucide-react'
+import { Check, ChevronDown, Info, Lock } from 'lucide-react'
 import type { KnowledgeCollectionInfo, SecurityLevels } from '@aios/bridge-contract'
+import type { KnowledgeDoc } from '@/lib/types'
 import { cn } from '@/lib/cn'
 import { pluralise } from '@/lib/format'
 import { api } from '@/lib/api'
 import { LEVELS, LEVEL_META, LevelChip, levelRank, type SecurityLevel } from '@/components/ui/chips'
-import { ConfirmDialog, Dialog, Menu, MenuContent, MenuLabel, MenuTrigger } from '@/components/ui/overlays'
+import { ConfirmDialog, Dialog, Menu, MenuContent, MenuLabel, MenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@/components/ui/overlays'
 import { DropdownMenu as RMenu } from 'radix-ui'
-import { Button } from '@/components/ui/button'
+import { Button, IconButton } from '@/components/ui/button'
 
 /**
  * Security levels in My secure knowledge (Security levels spec v1.0, F1 to F5, F13). A level is
@@ -162,26 +163,111 @@ function LowerDialog({ open, onOpenChange, to, documents, where, onConfirm }: { 
   )
 }
 
+/** Documents with an own level that can matter: GENERAL RELEASE, the lowest, never restricts. */
+const withOwn = (docs: readonly KnowledgeDoc[]) => docs.filter((d) => d.own_level && levelRank(d.own_level) > 0)
+
+/**
+ * Asked when a collection with documents that have their own level changes. Each keeps it unless the
+ * person removes it, one document at a time; there is no way to remove them all at once.
+ */
+function OwnLevelsDialog({ open, onOpenChange, name, to, docs, removed, onRemoved, confirmLabel, onConfirm }: { open: boolean; onOpenChange: (open: boolean) => void; name: string; to: SecurityLevel; docs: KnowledgeDoc[]; removed: ReadonlySet<string>; onRemoved: (ids: Set<string>) => void; confirmLabel: string; onConfirm: () => void }) {
+  const redundant = docs.filter((d) => levelRank(d.own_level) <= levelRank(to))
+  const stricter = docs.filter((d) => levelRank(d.own_level) > levelRank(to))
+  const toggle = (id: string) => {
+    const next = new Set(removed)
+    if (!next.delete(id)) next.add(id)
+    onRemoved(next)
+  }
+  const list = (title: string, items: KnowledgeDoc[]) =>
+    items.length > 0 && (
+      <section className="mb-4">
+        <h4 className="text-sm font-medium leading-5 text-ink">{title}</h4>
+        <ul className="mt-1.5 divide-y divide-line-soft border-y border-line-soft">
+          {items.map((d) => (
+            <li key={d.id} className="flex items-center gap-2.5 py-1.5">
+              <span className="min-w-0 flex-1 truncate text-sm leading-5 text-ink" title={d.name}>
+                {d.name}
+              </span>
+              {removed.has(d.id) && <span className="text-xs leading-4.5 text-ink-soft">Will be removed</span>}
+              <LevelChip level={d.own_level!} size="xs" className={cn(removed.has(d.id) && 'line-through opacity-60')} />
+              <Button size="sm" variant="ghost" aria-label={`${removed.has(d.id) ? 'Keep' : 'Remove'} the own level of ${d.name}`} onClick={() => toggle(d.id)}>
+                {removed.has(d.id) ? 'Keep' : 'Remove'}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      width="md"
+      title={`${pluralise(docs.length, 'document')} in ${name} ${docs.length === 1 ? 'has its' : 'have their'} own security level`}
+      description="Own levels are kept unless you remove them here, one by one. A document without one follows its collection."
+      confirmLabel={removed.size ? `Remove ${removed.size} and ${confirmLabel}` : `Keep all and ${confirmLabel}`}
+      onConfirm={onConfirm}
+      extra={removed.size > 0 && <Button variant="ghost" onClick={() => onRemoved(new Set())}>Keep all</Button>}
+    >
+      {list(`Redundant with ${LEVEL_META[to].label}, but counts again if the collection is lowered`, redundant)}
+      {list(`More restrictive than ${LEVEL_META[to].label}`, stricter)}
+    </ConfirmDialog>
+  )
+}
+
+/** Beside a document whose own level its collection has reached: it does nothing now, and may later. */
+export function RedundantLevel({ doc, collectionLevel }: { doc: KnowledgeDoc; collectionLevel: SecurityLevel }) {
+  const [open, setOpen] = useState(false)
+  const own = withOwn([doc])[0]?.own_level
+  if (!own || levelRank(own) > levelRank(collectionLevel)) return null
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <IconButton label={`Own security level of ${doc.name}`} size="sm">
+          <Info />
+        </IconButton>
+      </PopoverTrigger>
+      <PopoverContent align="start">
+        <p className="text-sm leading-5 text-ink-soft">
+          This document has its own security level, {LEVEL_META[own].label}. It is redundant with the collection&apos;s level, {LEVEL_META[collectionLevel].label}, but will matter again if the collection is lowered. Keep or remove it?
+        </p>
+        <div className="mt-3 flex justify-end gap-2">
+          <Button size="sm" variant="ghost" onClick={() => void api.knowledge.setDocLevel(doc.id, null).then((done) => done && setOpen(false))}>
+            Remove
+          </Button>
+          <Button size="sm" onClick={() => setOpen(false)}>
+            Keep
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 /**
  * The level of a collection, beside Used by Auto (F1). Raising is one click (F2); lowering opens
- * a window first (F3). Levels below the organisation's lowest one show a lock and why (F13).
+ * a window first (F3). Documents with their own level are shown first, and keep it. Levels below the organisation's lowest one show a lock and why (F13).
  */
-export function CollectionLevel({ name, level, documents, locked, onChanged }: { name: string; level: SecurityLevel; documents: number; /** Held above its own level by the organisation (C17). */ locked?: boolean; onChanged?: () => void }) {
+export function CollectionLevel({ name, level, docs, documents, locked, onChanged }: { name: string; level: SecurityLevel; docs: readonly KnowledgeDoc[]; documents: number; /** Held above its own level by the organisation (C17). */ locked?: boolean; onChanged?: () => void }) {
   const levels = useSecurityLevels()
-  const [lowering, setLowering] = useState<SecurityLevel | null>(null)
-  const pick = async (to: SecurityLevel | null) => {
+  const [asking, setAsking] = useState<{ to: SecurityLevel; step: 'own' | 'lower' } | null>(null)
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
+  const own = withOwn(docs)
+  const isLower = (to: SecurityLevel) => levelRank(to) < levelRank(level)
+  const change = async (to: SecurityLevel, remove: string[]) => {
+    setAsking(null)
+    const done = remove.length ? api.knowledge.setCollectionLevel(name, to, true, remove) : isLower(to) ? api.knowledge.setCollectionLevel(name, to, true) : api.knowledge.setCollectionLevel(name, to)
+    if (await done) onChanged?.()
+  }
+  const pick = (to: SecurityLevel | null) => {
     if (!to || to === level) return
-    if (levelRank(to) < levelRank(level)) {
-      setLowering(to)
-      return
-    }
-    if (await api.knowledge.setCollectionLevel(name, to)) onChanged?.()
+    setRemoved(new Set())
+    if (own.length) setAsking({ to, step: 'own' })
+    else if (isLower(to)) setAsking({ to, step: 'lower' })
+    else void change(to, [])
   }
-  const lower = async () => {
-    const to = lowering
-    setLowering(null)
-    if (to && (await api.knowledge.setCollectionLevel(name, to, true))) onChanged?.()
-  }
+  // A document that keeps an own level as strict as today's is not lowered.
+  const unchanged = own.filter((d) => !removed.has(d.id) && levelRank(d.own_level) >= levelRank(level)).length
   return (
     <>
       <Menu>
@@ -194,14 +280,27 @@ export function CollectionLevel({ name, level, documents, locked, onChanged }: {
         </MenuTrigger>
         <MenuContent align="start" className="w-[26rem] max-w-[calc(100vw-2rem)]">
           <MenuLabel>Security level</MenuLabel>
-          <LevelList inMenu options={optionsFor(levels)} current={level} onPick={(to) => void pick(to)} />
+          <LevelList inMenu options={optionsFor(levels)} current={level} onPick={pick} />
           <p className="px-2 pb-1.5 pt-2 text-xs leading-4.5 text-ink-50">
             Raising takes effect at once. Lowering asks first.
             {levels.lowest ? ` ${LEVEL_LINES.organisation(levels.lowest)}` : ''}
           </p>
         </MenuContent>
       </Menu>
-      <LowerDialog open={lowering !== null} onOpenChange={(o) => !o && setLowering(null)} to={lowering} documents={documents} where={name} onConfirm={() => void lower()} />
+      {asking && (
+        <OwnLevelsDialog
+          open={asking.step === 'own'}
+          onOpenChange={(o) => !o && setAsking(null)}
+          name={name}
+          to={asking.to}
+          docs={own}
+          removed={removed}
+          onRemoved={setRemoved}
+          confirmLabel={isLower(asking.to) ? 'continue' : 'raise the collection'}
+          onConfirm={() => (isLower(asking.to) ? setAsking({ to: asking.to, step: 'lower' }) : void change(asking.to, [...removed]))}
+        />
+      )}
+      <LowerDialog open={asking?.step === 'lower'} onOpenChange={(o) => !o && setAsking(null)} to={asking?.to ?? null} documents={documents - unchanged} where={name} onConfirm={() => asking && void change(asking.to, [...removed])} />
     </>
   )
 }
@@ -212,12 +311,12 @@ export function CollectionLevel({ name, level, documents, locked, onChanged }: {
  */
 export function DocLevelDialog({ open, onOpenChange, docId, name, collectionLevel, own }: { open: boolean; onOpenChange: (open: boolean) => void; docId: string; name: string; collectionLevel: SecurityLevel; own: SecurityLevel | null }) {
   const levels = useSecurityLevels()
-  const current = own && levelRank(own) > levelRank(collectionLevel) ? own : null
+  const current = own
   const [lowering, setLowering] = useState<{ to: SecurityLevel | null } | null>(null)
-  const effective = current ?? collectionLevel
+  const effective = current && levelRank(current) > levelRank(collectionLevel) ? current : collectionLevel
   const pick = async (to: SecurityLevel | null) => {
     const after = to ?? collectionLevel
-    if (to === current || (to !== null && to === collectionLevel && current === null)) return
+    if (to === current) return
     if (levelRank(after) < levelRank(effective)) {
       setLowering({ to })
       return

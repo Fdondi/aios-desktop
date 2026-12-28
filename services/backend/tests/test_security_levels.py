@@ -108,6 +108,10 @@ def set_collection(
     return next(c for c in resp.json() if c["name"] == name)
 
 
+def row_of(client: TestClient, doc_id: str) -> dict:  # type: ignore[type-arg]
+    return next(d for d in client.get("/knowledge").json() if d["id"] == doc_id)
+
+
 def set_doc(client: TestClient, doc_id: str, level: str | None, confirmed: bool = False) -> object:
     return client.put(
         f"/knowledge/documents/{doc_id}/level", json={"level": level, "confirmed": confirmed}
@@ -709,11 +713,85 @@ def test_t10_one_document(app_client: TestClient, tmp_path: Path) -> None:
     assert set_doc(app_client, doc, None).status_code == 409  # type: ignore[attr-defined]
     back = set_doc(app_client, doc, None, confirmed=True)
     assert back.json()["level"] == "confidential" and back.json()["own_level"] is None  # type: ignore[attr-defined]
-    # Raising the collection above a raised document makes its own level the collection's.
-    set_doc(app_client, doc, "secret")
-    set_collection(app_client, "Board", "top_secret")
-    row = next(d for d in app_client.get("/knowledge").json() if d["id"] == doc)
-    assert row["level"] == "top_secret" and row["own_level"] is None
+    # Its own level equal to the collection's is kept too: it counts once the collection is lowered.
+    set_doc(app_client, doc, "confidential")
+    assert row_of(app_client, doc)["own_level"] == "confidential"
+
+
+@pytest.mark.parametrize("own", ["confidential", "secret", "top_secret"])
+@pytest.mark.parametrize("up", ["secret", "top_secret"])
+def test_a_collection_raised_and_lowered_never_erases_a_documents_own_level(
+    app_client: TestClient, tmp_path: Path, door: None, own: str, up: str
+) -> None:
+    doc = add(app_client, tmp_path, "A.txt", sentence("secret", 1), "Board")
+    set_collection(app_client, "Board", "restricted")
+    set_doc(app_client, doc, own)
+    set_collection(app_client, "Board", up)
+    assert row_of(app_client, doc)["own_level"] == own
+    assert row_of(app_client, doc)["level"] == max(own, up, key=levels.rank)
+    set_collection(app_client, "Board", "restricted")
+    assert row_of(app_client, doc)["level"] == row_of(app_client, doc)["own_level"] == own
+
+
+def test_a_collection_change_removes_only_the_own_levels_the_person_named(
+    app_client: TestClient, tmp_path: Path, db: Database
+) -> None:
+    one, two = (
+        add(app_client, tmp_path, f"{n}.txt", sentence("secret", i), "Board")
+        for i, n in enumerate("AB")
+    )
+    other = add(app_client, tmp_path, "C.txt", sentence("secret", 3), "Elsewhere")
+    for doc in (one, two, other):
+        set_doc(app_client, doc, "top_secret")
+    body = {"name": "Board", "level": "top_secret", "remove_own": [one]}
+    refused = app_client.put("/knowledge/collections/level", json=body)
+    assert refused.status_code == 409 and refused.json()["error"] == "confirmation_required"
+    # A document of another collection is refused, and nothing changes.
+    stray = {**body, "remove_own": [one, other], "confirmed": True}
+    assert app_client.put("/knowledge/collections/level", json=stray).status_code == 404
+    assert row_of(app_client, one)["own_level"] == "top_secret"
+    done = app_client.put("/knowledge/collections/level", json={**body, "confirmed": True})
+    assert done.status_code == 200
+    assert row_of(app_client, one)["own_level"] is None
+    assert row_of(app_client, two)["own_level"] == row_of(app_client, other)["own_level"]
+    # Each document whose level the removal lowers is recorded, without a name.
+    set_collection(app_client, "Board", "secret")
+    set_doc(app_client, one, "top_secret")
+    lower = {"name": "Board", "level": "confidential", "remove_own": [one], "confirmed": True}
+    assert app_client.put("/knowledge/collections/level", json=lower).status_code == 200
+    assert row_of(app_client, one)["level"] == "confidential"
+    assert row_of(app_client, two)["level"] == "top_secret"
+    assert events(db, "knowledge_level_changed")[-1] == {
+        "scope": "document",
+        "from": "top_secret",
+        "to": "confidential",
+        "documents": 1,
+        "by": "user",
+    }
+
+
+def test_a_saved_result_never_falls_below_its_sources(
+    app_client: TestClient, tmp_path: Path, door: None
+) -> None:
+    doc = add(app_client, tmp_path, "A.txt", sentence("secret", 1), "Board")
+    conv = conversation(app_client)
+    answer = ask(app_client, conv, "What does the quarterly plan say about the supplier?")
+    body = {
+        "conversation_id": conv,
+        "message_id": answer["id"],
+        "title": "Plan answer",
+        "keep": [answer["id"]],
+        "sources": [f"doc:{doc}"],
+    }
+    saved = app_client.post("/knowledge/saved", json=body).json()["doc_id"]
+    results = row_of(app_client, saved)["collection"]
+    set_collection(app_client, results, "restricted")
+    assert row_of(app_client, saved)["level"] == "secret"
+    # A source raised while the collection is as strict is remembered too (B10).
+    set_collection(app_client, results, "top_secret")
+    set_doc(app_client, doc, "top_secret")
+    set_collection(app_client, results, "restricted")
+    assert row_of(app_client, saved)["level"] == "top_secret"
 
 
 # ------------------------------------------------------------------ T11, R14, C17, F13

@@ -114,11 +114,13 @@ class CollectionScopeIn(BaseModel):
 
 class CollectionLevelIn(BaseModel):
     """Set a collection's level (Security levels F2, F3, B12). Raising takes effect at once;
-    lowering needs ``confirmed``, set by the window after it asked (R12)."""
+    lowering needs ``confirmed``, set by the window after it asked (R12). A document keeps its own
+    level unless the person chose, for that document, to remove it: ``remove_own``, its id."""
 
     name: str = Field(min_length=1, max_length=260)
     level: Level
     confirmed: bool = False
+    remove_own: list[str] = Field(default_factory=list)
 
 
 class DocLevelIn(BaseModel):

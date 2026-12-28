@@ -15,7 +15,7 @@ for the keyword index (B3, B4).
 import hashlib
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -447,14 +447,15 @@ def _changed(session: Session, scope: str, before: str, after: str, documents: i
 def _follow_up(session: Session, docs: list[KnowledgeDoc]) -> None:
     """Saved results made from these documents follow them up, never down (B10, R10)."""
     now = levels.of_docs(session, [d.id for d in docs])
-    by_collection = levels.collection_levels(session)
     for _ in range(3):  # a saved result can itself be the source of another one
         raised: list[KnowledgeDoc] = []
         for saved in repo.saved_made_from(session, list(now)):
             sources = [lv for i, lv in now.items() if i in _sources_of(session, saved.id)]
             wanted = levels.highest(sources)
-            current = levels.effective(by_collection.get(saved.collection), saved.level)
-            if wanted is not None and levels.rank(wanted) > levels.rank(current):
+            # Its own level, not the one that counts: that one may be the collection's, for now.
+            if wanted is not None and (
+                saved.level is None or levels.rank(wanted) > levels.rank(saved.level)
+            ):
                 saved.level, saved.level_by = wanted, "aios"
                 raised.append(saved)
         if not raised:
@@ -468,28 +469,35 @@ def _sources_of(session: Session, saved_id: str) -> set[str]:
 
 
 def set_collection_level(
-    session: Session, name: str, level: str, confirmed: bool
+    session: Session, name: str, level: str, confirmed: bool, remove_own: Sequence[str] = ()
 ) -> list[CollectionOut]:
     """A collection's level (F2, F3, B12). Raising takes effect at once for every document in
-    it; lowering needs the window's confirmation (R12). Documents raised above it keep their
-    own level; one the collection now reaches follows the collection again (R13)."""
+    it; lowering needs the window's confirmation (R12). A document keeps its own level, also one
+    the collection now reaches: it counts again when the collection is lowered. Only the person
+    removes one, document by document (``remove_own``), and that is confirmed too."""
     _checked_level(level)
     docs = list(repo.collection_docs(session, name))
     if not docs:
         raise not_found("collection")
     before = levels.effective(levels.collection_level(session, name))
     after = levels.effective(level)
-    if levels.lowered(before, after) and not confirmed:
+    removed = [d for d in docs if d.id in set(remove_own)]
+    if len(removed) != len(set(remove_own)):
+        raise not_found("document")
+    if (levels.lowered(before, after) or removed) and not confirmed:
         raise AppError("confirmation_required", 409)
+    was = levels.of_docs(session, [d.id for d in removed])
     repo.set_collection_level(session, name, None if level == levels.DEFAULT else level)
-    for doc in docs:
-        if doc.level is not None and levels.rank(doc.level) <= levels.rank(level):
-            doc.level, doc.level_by = None, None
+    for doc in removed:
+        doc.level, doc.level_by = None, None
     if levels.rank(after) > levels.rank(before):
         _follow_up(session, docs)
-    if levels.TOP_SECRET in (before, after):
+    if levels.TOP_SECRET in (before, after, *was.values()):
         repo.drop_collection_summary(session, name)  # B15: written again without TOP SECRET
     _changed(session, "collection", before, after, len(docs))
+    for doc_level in was.values():
+        if levels.lowered(doc_level, after):
+            _changed(session, "document", doc_level, after, 1)
     session.flush()
     return collections(session)
 
@@ -505,8 +513,6 @@ def set_doc_level(
         _checked_level(level)
         if levels.rank(level) < levels.rank(collection_level):
             raise AppError("below_collection", 409)
-        if level == collection_level:
-            level = None
     before = levels.effective(collection_level, doc.level)
     after = levels.effective(collection_level, level)
     if levels.lowered(before, after) and not confirmed:

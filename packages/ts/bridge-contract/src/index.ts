@@ -2105,8 +2105,9 @@ export interface AiosBridge {
     /** Security levels: the five levels for the picker, and which can be chosen (F1, F13, C19). */
     levels(): Promise<SecurityLevels>;
     /** A collection's level (F2, F3). Raising takes effect at once; lowering needs `confirmed`, set
-     * after the window asked (R12). */
-    setCollectionLevel(name: string, level: SecurityLevel, confirmed?: boolean): Promise<KnowledgeCollectionInfo[]>;
+     * after the window asked (R12). Documents keep their own level, except those in `removeOwn`
+     * (ids): the person chose it for each one, and that needs `confirmed` too. */
+    setCollectionLevel(name: string, level: SecurityLevel, confirmed?: boolean, removeOwn?: string[]): Promise<KnowledgeCollectionInfo[]>;
     /** Raise one document above its collection, or put it back with null (F5, R13). */
     setDocLevel(id: string, level: SecurityLevel | null, confirmed?: boolean): Promise<KnowledgeDoc>;
     /** The search model for meaning search, and how far the library is indexed. */

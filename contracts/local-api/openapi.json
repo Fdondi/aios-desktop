@@ -955,7 +955,7 @@
         "type": "object"
       },
       "CollectionLevelIn": {
-        "description": "Set a collection's level (Security levels F2, F3, B12). Raising takes effect at once;\nlowering needs ``confirmed``, set by the window after it asked (R12).",
+        "description": "Set a collection's level (Security levels F2, F3, B12). Raising takes effect at once;\nlowering needs ``confirmed``, set by the window after it asked (R12). A document keeps its own\nlevel unless the person chose, for that document, to remove it: ``remove_own``, its id.",
         "properties": {
           "confirmed": {
             "default": false,
@@ -978,6 +978,13 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "remove_own": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Remove Own",
+            "type": "array"
           }
         },
         "required": [
