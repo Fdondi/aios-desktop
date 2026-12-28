@@ -830,6 +830,8 @@ export const simBridge: AiosBridge = {
       simMasking.categories = simMasking.categories.map((c) => (c.id in categories && !c.locked ? { ...c, on: categories[c.id] } : c));
       return { ...simMasking };
     },
+    namesModel: async () => ({ state: "not_installed" as const, received_bytes: 0, total_bytes: 135_185_195, model: "privaite-pii-minilm-int8" }),
+    downloadNamesModel: async () => fail("names_model_unavailable"),
     maskingTerms: async () => [...simTerms],
     addMaskingTerm: async (workspaceId: string, term: string, kind: "hide" | "allow") => {
       const row = { id: `term-${simTerms.length + 1}-${Date.now()}`, workspace_id: workspaceId, term, kind, created_at: new Date().toISOString() };

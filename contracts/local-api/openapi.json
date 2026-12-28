@@ -6325,6 +6325,52 @@
         "title": "ModelStatus",
         "type": "object"
       },
+      "NamesModelOut": {
+        "description": "The better names model of prompt masking: installed or not, and its download. Without it\nAIOS finds names with the smaller model it comes with.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "received_bytes": {
+            "title": "Received Bytes",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "installed",
+              "downloading",
+              "failed",
+              "not_installed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "received_bytes",
+          "total_bytes",
+          "model"
+        ],
+        "title": "NamesModelOut",
+        "type": "object"
+      },
       "NetworkStateOut": {
         "properties": {
           "added": {
@@ -16471,6 +16517,48 @@
           }
         },
         "summary": "Switch categories on or off; passwords and secrets cannot be switched off",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/names-model": {
+      "get": {
+        "operationId": "names_model_settings_names_model_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamesModelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The names model of prompt masking",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/names-model/download": {
+      "post": {
+        "operationId": "download_names_model_settings_names_model_download_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamesModelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Download the pinned names model (about 135 MB) through the network door",
         "tags": [
           "settings"
         ]

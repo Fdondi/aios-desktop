@@ -65,6 +65,7 @@ export const EVENT_META: Record<EventType, EventMeta> = {
   knowledge_scope_changed: { label: 'Knowledge scope changed', icon: Database },
   knowledge_check_started: { label: 'Knowledge check started', icon: Database },
   knowledge_check_ended: { label: 'Knowledge check ended', icon: Database },
+  names_model_download_started: { label: 'Names model download started', icon: Download },
   knowledge_saved: { label: 'Knowledge saved', icon: Database },
   knowledge_saved_edited: { label: 'Saved result edited', icon: Database },
   knowledge_level_changed: { label: 'Security level changed', icon: Database },

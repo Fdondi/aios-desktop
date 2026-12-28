@@ -53,6 +53,7 @@ from aios_backend.local import LocalModels
 from aios_backend.media import MediaSource
 from aios_backend.origin import HuggingFaceOrigin
 from aios_backend.privacy import entities as privacy_entities
+from aios_backend.privacy import privaite
 from aios_backend.privacy import rules as privacy_rules
 from aios_backend.routes import VERSION
 from aios_backend.routes import router as system_router
@@ -345,6 +346,19 @@ def create_app(
     # The meaning index (whole-library spec B5): its pinned model, downloaded on request, and the
     # background indexer. Without the model, keyword search answers alone (C11).
     app.state.search_model = meaning.ModelFiles(settings.models_dir) if local else None
+    # The names model of prompt masking, downloaded when the person asks (Settings, Privacy).
+    privacy_entities.use_folder(settings.models_dir)
+    app.state.names_model = (
+        meaning.ModelFiles(
+            settings.models_dir,
+            model=privaite.MODEL,
+            folder=privaite.FOLDER,
+            files=privaite.FILES,
+            ready=lambda: privacy_entities.use_folder(settings.models_dir),
+        )
+        if local
+        else None
+    )
     indexer = meaning.Indexer(database, app.state.generations) if local else None
     desktop = settings.profile == Profile.DESKTOP
     app.state.network = network_service.NetworkChecks(

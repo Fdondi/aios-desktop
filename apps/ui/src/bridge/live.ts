@@ -59,6 +59,7 @@ const MESSAGES: Record<string, string> = {
     "AIOS could not read that skill file. It needs a name, a line saying what it does and an instruction.",
   no_check_offered: "This answer has no check of every file to start.",
   not_from_documents: "This answer was not written from your documents.",
+  names_model_unavailable: "The names model can be downloaded in the desktop app only.",
   search_model_unavailable: "The search model can be downloaded in the desktop app only.",
   local_model_only: "Your documents are used only with the AI on this computer. Move this conversation to this computer first.",
   document_not_found: "A document you chose is no longer in My secure knowledge. Choose it again.",

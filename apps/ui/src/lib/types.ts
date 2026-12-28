@@ -277,6 +277,8 @@ export type EventType =
   | 'knowledge_scope_changed'
   | 'knowledge_check_started'
   | 'knowledge_check_ended'
+  /* Document masking specs v1.0: the names model. Proposed, like the ones above. */
+  | 'names_model_download_started'
   /* My secure knowledge v1.1 (Save to my knowledge). Proposed, like the ones above. */
   | 'knowledge_saved'
   | 'knowledge_saved_edited'

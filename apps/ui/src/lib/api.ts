@@ -6,7 +6,7 @@
  *
  * Not in the backend yet, so refused with a plain message and nothing changed: resources.
  */
-import { errorCode, type FolderPreview, type MaskChoice, type MaskPreview, type MaskPreviewInput, type MaskRecord, type MaskingSettings, type MaskingTerm, type MediaCreate, type MediaItem, type PackageFile, type SavedDraft, type SavedInput, type SavedPatch, type SavedResult, type SkillFileCheck } from '@aios/bridge-contract'
+import { errorCode, type FolderPreview, type MaskChoice, type MaskPreview, type MaskPreviewInput, type MaskRecord, type MaskingSettings, type MaskingTerm, type NamesModel, type MediaCreate, type MediaItem, type PackageFile, type SavedDraft, type SavedInput, type SavedPatch, type SavedResult, type SkillFileCheck } from '@aios/bridge-contract'
 import { bridge } from '@/bridge'
 import {
   applySettings,
@@ -592,6 +592,22 @@ export const api = {
         return await bridge().settings.updateMasking(categories)
       } catch (err) {
         reportFailure(err, 'Not changed')
+        return null
+      }
+    },
+    /** The better names model (Settings, Privacy). */
+    namesModel: async (): Promise<NamesModel | null> => {
+      try {
+        return await bridge().settings.namesModel()
+      } catch {
+        return null
+      }
+    },
+    downloadNamesModel: async (): Promise<NamesModel | null> => {
+      try {
+        return await bridge().settings.downloadNamesModel()
+      } catch (err) {
+        reportFailure(err, 'Not downloaded')
         return null
       }
     },

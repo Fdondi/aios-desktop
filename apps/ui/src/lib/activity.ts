@@ -263,6 +263,8 @@ export function describeEvent(e: EvidenceEvent, l: ActivityLookups): ActivityLin
     }
     case 'knowledge_scope_changed':
       return { ...base, kind: 'knowledge', what: p.auto_use ? 'Let AIOS use a collection automatically again' : 'Left a collection out of automatic use' }
+    case 'names_model_download_started':
+      return { ...base, kind: 'system', what: 'Started the download of the better name finder. It runs on this computer' }
     case 'knowledge_check_started':
       return { ...base, kind: 'knowledge', what: `Started a check of ${pluralise(typeof p.documents === 'number' ? p.documents : 0, 'matching file')}` }
     case 'knowledge_check_ended': {

@@ -379,6 +379,10 @@ export const SearchModel = z.object({
 });
 export type SearchModel = z.infer<typeof SearchModel>;
 
+/** The better names model of prompt masking: pinned files, downloaded on request (D7). */
+export const NamesModel = SearchModel.omit({ indexed: true, passages: true });
+export type NamesModel = z.infer<typeof NamesModel>;
+
 /** A skill: an instruction the AI on this computer follows while it is on. */
 export const SkillEntry = z.object({
   id: z.string(),
@@ -1883,6 +1887,9 @@ export interface AiosBridge {
     /** What is hidden before a message goes to a cloud AI model. */
     masking(): Promise<MaskingSettings>;
     updateMasking(categories: Record<string, boolean>): Promise<MaskingSettings>;
+    /** The better names model, and its download. */
+    namesModel(): Promise<NamesModel>;
+    downloadNamesModel(): Promise<NamesModel>;
     /** A workspace's "Always hide" (hide) and "Never hide" (allow) lists. */
     maskingTerms(workspaceId: string): Promise<MaskingTerm[]>;
     addMaskingTerm(workspaceId: string, term: string, kind: "hide" | "allow"): Promise<MaskingTerm>;
