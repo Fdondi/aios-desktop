@@ -72,15 +72,6 @@ class Documents:
     allow: tuple[str, ...]
 
 
-def restricted(session: Session, conv: Conversation) -> bool:
-    """No document or file text leaves a Restricted project (R3)."""
-    project = repo.get_project(session, conv.project_id)
-    return "restricted" in (
-        conv.classification_effective,
-        project.classification if project else "",
-    )
-
-
 def library_answer(
     session: Session,
     info: ModelInfo,
@@ -136,7 +127,7 @@ def pick(
     if documents.about_library(question, found.kind):
         return None  # ``library_answer`` (R6)
     everywhere = search.scope(session, collection)
-    leave = replace(everywhere, among=door.may_leave(session, restricted(session, conv)))
+    leave = replace(everywhere, among=door.may_leave(session, documents.restricted(session, conv)))
     if one := documents.the_one(session, question, found.kind, everywhere):
         open_ = one in (leave.among or ())
         return Pick(
@@ -172,7 +163,7 @@ def _chosen(session: Session, conv: Conversation, question: str, ids: list[str],
     names = repo.doc_names(session, ids)
     if len(names) != len(ids):
         raise not_found("document")
-    closed = door.refusals(session, ids, restricted(session, conv))
+    closed = door.refusals(session, ids, documents.restricted(session, conv))
     ready = [i for i in ids if i not in closed]
     out = Pick(
         meta={"kind": documents.CHOSEN},
@@ -212,7 +203,7 @@ def again(session: Session, conv: Conversation, message_id: str) -> Pick | None:
     ids = [p.passage_id for p in sent if p.passage_id is not None]
     there = repo.passages_there(session, ids)
     docs = list(dict.fromkeys(p.doc_id for p in sent if p.doc_id is not None))
-    closed = door.refusals(session, docs, restricted(session, conv))
+    closed = door.refusals(session, docs, documents.restricted(session, conv))
     if any(p.passage_id not in there for p in sent if p.doc_id not in closed):
         return None
     names = repo.doc_names(session, list(closed))
@@ -232,7 +223,7 @@ def with_files(
     if not found:
         return chosen
     out = chosen or Pick(meta={"kind": documents.CHOSEN})
-    closed = door.files_refusal(restricted(session, conv))
+    closed = door.files_refusal(documents.restricted(session, conv))
     if closed is None:
         out.files = [f.id for f in found]
     else:
@@ -263,8 +254,10 @@ def open_(
     or file sent with one of them keeps its number."""
     before = documents.sent_docs(history)
     try:
-        opened = door.open_pages(session, chosen.passages, restricted(session, conv), before)
-        if given and (closed := door.files_refusal(restricted(session, conv))):
+        opened = door.open_pages(
+            session, chosen.passages, documents.restricted(session, conv), before
+        )
+        if given and (closed := door.files_refusal(documents.restricted(session, conv))):
             raise door.Refused(closed)
     except door.Refused as exc:  # it was shown, and may not leave any more: ask again
         raise AppError("prepare_again", 409) from exc

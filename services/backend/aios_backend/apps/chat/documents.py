@@ -38,7 +38,15 @@ from aios_backend.library.kinds import (
 __all__ = ["AUTO", "CHOSEN", "LIBRARY_MODEL", "OFF", "Kind", "Plan", "Written"]
 from db import outbox
 from db.lookups import prompt_speed, setting_flag
-from db.models import KnowledgeDoc, KnowledgeScope, Message, MessageSource, SavedResult
+from db.models import (
+    Conversation,
+    KnowledgeDoc,
+    KnowledgeScope,
+    Message,
+    MessageSource,
+    Project,
+    SavedResult,
+)
 
 AUTO, CHOSEN, OFF = "auto", "chosen", "off"
 # Words of a request to read the library that say nothing about what to look for.
@@ -155,13 +163,34 @@ def answer_level(session: Session, message: Message) -> str | None:
     return levels.of_answer(session, message)
 
 
+def restricted(session: Session, conv: Conversation) -> bool:
+    """No document or file text leaves a Restricted project (R3)."""
+    project = session.get(Project, conv.project_id)
+    return "restricted" in (
+        conv.classification_effective,
+        project.classification if project else "",
+    )
+
+
+def may_go(session: Session, message: Message, level: str, provider: str) -> bool:
+    """Whether an answer of this level may go to a model on ``provider``: its level allows it, and
+    nothing from documents goes from a Sensitive project to a linked model (D2), also an answer
+    written before the project was made Sensitive."""
+    route = levels.route_of(provider)
+    if route == levels.LINKED:
+        conv = session.get(Conversation, message.conversation_id)
+        if conv is None or restricted(session, conv):
+            return False
+    return levels.answer_allows(level, route)
+
+
 def stays_behind(session: Session, message: Message, provider: str) -> bool:
     """Whether an answer stays behind for a model on ``provider`` (R3, Security levels R11, B8):
     answers from documents stay unless the person added them and their level allows that model.
     One a linked model wrote ("linked") needs no adding: it was written from parts that were
     allowed to leave, and goes masked like the rest (Document masking C17). Its level still
     counts, so it stays once a document it used is raised. Answers from files of the conversation
-    follow the Files specs as before."""
+    follow the Files specs as before, and like the rest stay in a Sensitive project."""
     if provider == "local":
         return False
     if answered_here(message):
@@ -174,8 +203,9 @@ def stays_behind(session: Session, message: Message, provider: str) -> bool:
     # it needs no adding, but its level still counts.
     if not (meta.get("added") or meta.get("linked")) and (direct or message.provider == "local"):
         return True
-    level = answer_level(session, message)
-    return level is not None and not levels.answer_allows(level, levels.route_of(provider))
+    # No level: written from files of the conversation only, which every level's rule lets go.
+    level = answer_level(session, message) or levels.GENERAL_RELEASE
+    return not may_go(session, message, level, provider)
 
 
 def _repeat_mark(session: Session, seen: list[Message]) -> dict[str, Any]:

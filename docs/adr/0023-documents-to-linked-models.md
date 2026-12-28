@@ -21,6 +21,12 @@ kept both kinds of text on this computer until D1.
   redundant, and so does the level a saved result gets from its sources. Only the person removes
   one, document by document; the window that changes a collection lists them and keeps them all by
   default. Own levels erased before this change cannot be brought back.
+- **What was sent may have to stay later.** Before each request to a linked model AIOS checks
+  again: an answer from a document stays once a source is raised above RESTRICTED or the project is
+  made Sensitive, and so does a summary made from that answer, whoever wrote it. Each summary keeps
+  the ids of the answers it read (`summaries.read_answers`, migration 0036). Removing a raised
+  document leaves its answers at the raised level, and raising a document ends its release.
+  What a model already received cannot be recalled.
 - **GENERAL RELEASE sends names of people, companies and places as written** (Security levels R8).
   Every other private detail is hidden, and so is a name the same request hides elsewhere.
 - **Two stores, one door.** `chat_files` and `knowledge_docs` stay apart. `library/door.py` is the
@@ -124,8 +130,8 @@ it; a placeholder inside a link's address is never replaced (R12). A tool that o
 a linked model would need its own decision, with a fixed list of places it may reach.
 
 **Consequences.**
-- Migration 0036: `knowledge_finds`, `masking_parts`, and columns on `knowledge_docs` and
-  `chat_files`. Migration 0037: the index each question reads the catalogue and the door from.
+- Migration 0037: `knowledge_finds`, `masking_parts`, and columns on `knowledge_docs` and
+  `chat_files`. Migration 0038: the index each question reads the catalogue and the door from.
 - `linked_documents: false` in `operator.json` keeps documents and files here for everyone. So does
   switching prompt masking off: unmasked documents never leave.
 - New projects start Sensitive today, so with D2 their documents never leave until the person

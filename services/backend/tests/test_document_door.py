@@ -353,7 +353,7 @@ def test_ac_DM_R1_both_forms_of_the_gates_agree_on_every_state(
         assert compared == 4 * len(states)
 
 
-GATES = ["level", "kept", "locked", "unchecked", "restricted"]
+GATES = ["level", "raised", "kept", "locked", "unchecked", "restricted"]
 
 
 def test_every_question_reads_the_catalogue_and_the_door_from_their_index(db: Database) -> None:
@@ -401,7 +401,8 @@ def test_ac_DM_T8_a_closed_gate_keeps_the_document_here_and_says_why(
     doc_id = lease(api, tmp_path)
     close(doc_id, gate)
     seen = show(api, conv, knowledge_ids=[doc_id])
-    assert seen["blocked"] == [{"doc_id": doc_id, "name": FILE, "reason": gate}]  # F14, C8
+    reason = "level" if gate == "raised" else gate
+    assert seen["blocked"] == [{"doc_id": doc_id, "name": FILE, "reason": reason}]  # F14, C8
     assert seen["prepared_id"] is None and seen["parts"] == []
     auto = show(api, conv, AUTO, knowledge_mode="auto")
     assert auto["prepared_id"] is None
@@ -786,3 +787,142 @@ def test_ac_DM_T18_no_value_name_or_text_in_logs_or_activity(
     everything = f"{events} {caplog.text} {out} {err}"
     for word in ("Bianchi", "Via Roma", "sara@example.com", "60 days", "lease"):
         assert word not in everything
+
+
+# ------------------------------------------------------------------ what was sent may have to stay
+SECRET_LEVELS = ["top_secret", "secret", "confidential"]
+
+
+@pytest.mark.parametrize("level", SECRET_LEVELS)
+@pytest.mark.parametrize("how", ["chosen", "auto", "raised after it was shown"])
+def test_nothing_of_a_document_above_restricted_is_sent(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, level: str, how: str
+) -> None:
+    raised_later = how.startswith("raised")
+    doc_id = lease(api, tmp_path, level="restricted" if raised_later else level)
+    question = AUTO if how == "auto" else ASK
+    extra: dict[str, object] = (
+        {"knowledge_mode": "auto"} if how == "auto" else {"knowledge_ids": [doc_id]}
+    )
+    seen = show(api, conv, question, **extra)
+    if raised_later:
+        assert seen["prepared_id"]
+        switch(api, "Contracts", level)
+    sent = send(api, conv, question, prepared_id=seen["prepared_id"], **extra)
+    assert sent.status_code == (409 if raised_later else 200)
+    assert not answers.calls or "60 days" not in request(answers)
+
+
+def _answered(api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers) -> str:
+    """A linked model answered from the lease. The document's id."""
+    doc_id = lease(api, tmp_path)
+    answers.text = "The answer is ANSWERWORD."
+    ask(api, conv, doc_id)
+    answers.text = "The summary says SUMMARYWORD."
+    return doc_id
+
+
+def _summarised(db: Database, conv: str, answers: FakeAnswers) -> Summary:
+    """The conversation so far, summarised by the model it is on, as AIOS does when one is due."""
+    with db.session() as s:
+        row = s.get_one(Conversation, conv)
+        earlier, older = chat_service._after_summary(
+            s, row, chat_service.repo.messages(s, conv), row.current_provider
+        )
+        info = ModelInfo(row.model_id or "m", 8000, "test")
+        made = chat_service._summarise(s, answers, info, row, earlier, older)
+        assert made is not None
+        s.commit()
+        s.refresh(made)
+        s.expunge(made)
+        return made
+
+
+def _next(api: TestClient, conv: str, answers: FakeAnswers) -> str:
+    answers.text = "Noted."
+    assert send(api, conv, "And then?").status_code == 200
+    return request(answers)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_linked_models_summary_stays_once_an_answer_it_read_must(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, db: Database, known: bool
+) -> None:
+    _answered(api, conv, tmp_path, answers)
+    first = _summarised(db, conv, answers)
+    if not known:  # one from before AIOS kept what a summary was made from
+        with db.session() as s:
+            s.get_one(Summary, first.id).read_answers = None
+            s.commit()
+    assert "SUMMARYWORD" in _next(api, conv, answers)
+    switch(api, "Contracts", "top_secret")
+    after = _next(api, conv, answers)
+    assert "SUMMARYWORD" not in after and "ANSWERWORD" not in after
+    # One made since never read that answer, so it is used and not made again for each question.
+    answers.text = "The summary says CLEANWORD."
+    _summarised(db, conv, answers)
+    assert "ANSWERWORD" not in request(answers)
+    assert "CLEANWORD" in _next(api, conv, answers)
+
+
+def test_a_summary_built_on_another_one_stays_with_it(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, db: Database
+) -> None:
+    _answered(api, conv, tmp_path, answers)
+    _summarised(db, conv, answers)
+    _next(api, conv, answers)
+    answers.text = "The second summary says SUMMARYWORD."
+    _summarised(db, conv, answers)
+    switch(api, "Contracts", "top_secret")
+    assert "SUMMARYWORD" not in _next(api, conv, answers)
+
+
+def test_d2_an_earlier_answer_from_a_document_stays_once_the_project_is_sensitive(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, db: Database
+) -> None:
+    _answered(api, conv, tmp_path, answers)
+    _summarised(db, conv, answers)
+    assert "SUMMARYWORD" in _next(api, conv, answers)
+    with db.session() as s:
+        project = s.get_one(Conversation, conv).project_id
+    made = api.post(f"/projects/{project}/reclassify", json={"to": "restricted"})
+    assert made.status_code == 200 and made.json()["reviewed_copy"] is False
+    after = _next(api, conv, answers)
+    assert "SUMMARYWORD" not in after and "ANSWERWORD" not in after
+    messages = api.get(f"/conversations/{conv}/messages").json()
+    answer = next(m for m in messages if "ANSWERWORD" in m["content"])
+    assert answer["knowledge"]["may_add"] is False
+    added_too = f"/conversations/{conv}/messages/{answer['id']}/added"
+    assert api.put(added_too, json={"added": True}).status_code == 409
+
+
+def test_c16_removing_a_raised_document_does_not_let_its_answer_go_again(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers
+) -> None:
+    doc_id = _answered(api, conv, tmp_path, answers)
+    added(api, tmp_path, "Something else.", "other.docx")  # the collection is not emptied
+    assert "ANSWERWORD" in _next(api, conv, answers)
+    body = {"level": "top_secret", "confirmed": False}
+    assert api.put(f"/knowledge/documents/{doc_id}/level", json=body).status_code == 200
+    assert api.delete(f"/knowledge/{doc_id}").status_code == 204
+    assert "ANSWERWORD" not in _next(api, conv, answers)
+
+
+@pytest.mark.parametrize("one", [True, False])
+def test_a_release_ends_when_the_document_is_raised(
+    api: TestClient, conv: str, tmp_path: Path, one: bool
+) -> None:
+    doc_id = lease(api, tmp_path, HANDOVER)
+    linked = f"/knowledge/{doc_id}/linked"
+    assert api.put(linked, json={"released": True}).status_code == 200
+    asked = "Is the server ready?"
+    assert show(api, conv, asked, knowledge_ids=[doc_id])["blocked"] == []
+    if one:
+        level = f"/knowledge/documents/{doc_id}/level"
+        for to in ("secret", None):
+            assert api.put(level, json={"level": to, "confirmed": True}).status_code == 200
+    else:
+        switch(api, "Contracts", "secret")
+        switch(api, "Contracts", "restricted")
+    seen = show(api, conv, asked, knowledge_ids=[doc_id])
+    assert [b["reason"] for b in seen["blocked"]] == ["password"]

@@ -338,7 +338,11 @@ export function KnowledgeFooter({ message, isLast, generating, onAskAgainWith }:
  * sources was raised (R10, T8).
  */
 export function sendAlongOf(k: NonNullable<Message['knowledge']>, added: boolean): { kind: 'stays'; line: string } | { kind: 'choice'; added: boolean } {
-  if (k.level && k.may_add !== true) return { kind: 'stays', line: LEVEL_LINES.stays(k.level) }
+  if (k.level && k.may_add !== true) {
+    // Its level alone would let it go: the project or the organisation keeps it here.
+    const held = k.level === 'restricted' || k.level === 'general_release'
+    return { kind: 'stays', line: held ? 'This answer stays on this computer: the project is Sensitive, or your organisation keeps documents here.' : LEVEL_LINES.stays(k.level) }
+  }
   return { kind: 'choice', added }
 }
 

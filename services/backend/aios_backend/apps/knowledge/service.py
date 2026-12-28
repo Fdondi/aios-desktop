@@ -487,6 +487,15 @@ def _follow_up(session: Session, docs: list[KnowledgeDoc]) -> None:
         now = levels.of_docs(session, [d.id for d in raised])
 
 
+def _unrelease(session: Session, docs: list[KnowledgeDoc]) -> None:
+    """A release was given for the level a document had: raised to one that stays here, it is held
+    back again, and lowering it later asks for a new release."""
+    level = levels.of_docs(session, [d.id for d in docs])
+    for doc in docs:
+        if doc.released and not levels.needs_door(level[doc.id]):
+            finds.set_linked(session, doc.id, released=False, kept=None)
+
+
 def _sources_of(session: Session, saved_id: str) -> set[str]:
     return {r.doc_id for r in repo.saved_sources(session, saved_id) if r.doc_id}
 
@@ -515,6 +524,7 @@ def set_collection_level(
         doc.level, doc.level_by = None, None
     if levels.rank(after) > levels.rank(before):
         _follow_up(session, docs)
+        _unrelease(session, docs)
     if levels.TOP_SECRET in (before, after, *was.values()):
         repo.drop_collection_summary(session, name)  # B15: written again without TOP SECRET
     _changed(session, "collection", before, after, len(docs))
@@ -544,6 +554,7 @@ def set_doc_level(
     session.flush()
     if levels.rank(after) > levels.rank(before):
         _follow_up(session, [doc])
+        _unrelease(session, [doc])
     if levels.TOP_SECRET in (before, after):
         repo.drop_collection_summary(session, doc.collection)  # C4, B15
     _changed(session, "document", before, after, 1)

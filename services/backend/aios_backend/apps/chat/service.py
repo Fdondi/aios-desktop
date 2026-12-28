@@ -613,8 +613,7 @@ def _leveled(
     level = documents.answer_level(session, m)
     if level is None:  # it repeats an answer from files of the conversation, which have no level
         return meta
-    route = levels.route_of(provider)
-    may_add = levels.answer_allows(level, route) and not documents.answered_here(m)
+    may_add = documents.may_go(session, m, level, provider) and not documents.answered_here(m)
     return {**meta, "level": level, "may_add": may_add}
 
 
@@ -1628,8 +1627,8 @@ def _summarise(
         text = masked.restore(text)  # the summary is kept with the real values, like answers
     if not text:
         return None
-    # The answers it holds something of, also through the summary it was built on.
-    # A line AIOS put in an answer's place says nothing of it.
+    # The answers it holds something of, also through the summary it was built on. A line AIOS put
+    # in an answer's place says nothing of it.
     read = [m.id for m in older if m.role == "assistant" and m.content != documents.ANSWERED_HERE]
     known = previous is None or previous.read_answers is not None
     if previous is not None and previous.read_answers is not None:
@@ -3333,12 +3332,8 @@ def add_answer(session: Session, conversation_id: str, message_id: str, added: b
         raise AppError("not_from_documents", 409)
     # Security levels R11, T7: refused when the model the conversation is on may not have it. No
     # level: it repeats an answer from files of the conversation only.
-    level = documents.answer_level(session, message)
-    if (
-        level is not None
-        and added
-        and not levels.answer_allows(level, levels.route_of(conv.current_provider))
-    ):
+    level = documents.answer_level(session, message) or levels.GENERAL_RELEASE
+    if added and not documents.may_go(session, message, level, conv.current_provider):
         raise AppError("level_not_allowed", 409)
     meta["added"] = added
     message.knowledge = json.dumps(meta, separators=(",", ":"))
