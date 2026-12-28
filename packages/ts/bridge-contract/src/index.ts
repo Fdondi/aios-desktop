@@ -957,6 +957,8 @@ export const AnswerKnowledge = z
     files: z.number().int().optional(),
     /** Files in a conversation (R11): the answer was written from this many files of it. */
     from_files: z.number().int().optional(),
+    /** Written while the AI could read this many answers from documents or files: it may repeat them. */
+    from_answers: z.number().int().optional(),
     covered: z.number().int().optional(),
     doc_ids: z.array(z.string()).optional(),
     reason: z.enum(["nothing_found", "still_indexing", "no_documents", "left_out"]).optional(),

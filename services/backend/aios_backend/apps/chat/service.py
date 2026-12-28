@@ -526,9 +526,11 @@ def _leveled(
 ) -> dict[str, object] | None:
     """An answer from documents with its level as it is now (Security levels F9, R10) and
     whether Send this answer too may be offered for the model the conversation is on (F10)."""
-    if meta is None or not meta.get("used"):
+    if meta is None or not (meta.get("used") or meta.get("from_answers")):
         return meta
-    level = documents.answer_level(session, m) or levels.SECRET
+    level = documents.answer_level(session, m)
+    if level is None:  # it repeats an answer from files of the conversation, which have no level
+        return meta
     route = levels.route_of(provider)
     return {**meta, "level": level, "may_add": levels.answer_allows(level, route)}
 
@@ -1024,6 +1026,7 @@ def _take_back(session: Session, conv: Conversation, assistant: Message, regener
     if regenerate:
         versions = json.loads(assistant.previous_versions or "[]")
         assistant.content = versions.pop() if versions else ""
+        documents.old_text_is_back(assistant)
         assistant.previous_versions = json.dumps(versions) if versions else None
         assistant.status = "complete"
     else:
@@ -1100,14 +1103,17 @@ def _after_summary(
     computer, answers written from documents stay behind, and so does a summary made from them
     (whole-library spec R3, T15), unless the person added them and their level allows that
     model (Security levels R11, B8; checked at the level they have now, R10, C11). A summary
-    made off this computer never read them (they stayed behind then too), so it is kept."""
+    made off this computer stays too once an answer it read must."""
     usable = _usable(history)
     summary = repo.latest_summary(session, conv.id)
     if provider != "local":
         ids = [m.id for m in usable]
-        if summary is not None and summary.provider == "local":
+        if summary is not None:
             until = summary.covers_until_message_id
             covered = usable[: ids.index(until) + 1] if until in ids else usable
+            if summary.read_answers is not None:  # else from before 0036: it may have read any
+                read = set(json.loads(summary.read_answers))
+                covered = [m for m in covered if m.id in read]
             if any(documents.stays_behind(session, m, provider) for m in covered):
                 summary = None
         usable = [m for m in usable if not documents.stays_behind(session, m, provider)]
@@ -1482,9 +1488,15 @@ def _summarise(
         text = masked.restore(text)  # the summary is kept with the real values, like answers
     if not text:
         return None
+    # The answers it holds something of, also through the summary it was built on.
+    read = [m.id for m in older if m.role == "assistant"]
+    known = previous is None or previous.read_answers is not None
+    if previous is not None and previous.read_answers is not None:
+        read = [*json.loads(previous.read_answers), *read]
     summary = Summary(
         id=_new_id(),
         conversation_id=conv.id,
+        read_answers=json.dumps(read) if known else None,
         covers_until_message_id=older[-1].id,
         content=text,
         classification_effective=conv.classification_effective,
@@ -2304,11 +2316,13 @@ def _again_context(
         note = "\n\n".join(n for n in (fstep.note, note) if n)
     rules = _document_rules(plan, bool(note))
     if last is not None:
+        old_mark = documents.mark_of_old_text(session, last)
         repo.clear_sources(session, last.id)
         last.knowledge = None
         if plan is not None:
             documents.save(session, last, conv.project_id, conv.id, plan)
         _mark_files(last, fstep)
+        documents.keep_old_mark(last, old_mark)
     notes = "\n\n".join(n for n in (results, note) if n) or None
     added = "\n\n".join(part for part in (rules, notes) if part)
     reserve = (count(extra) if extra else 0) + (count(added) if added else 0)
@@ -2869,11 +2883,16 @@ def add_answer(session: Session, conversation_id: str, message_id: str, added: b
     if message is None or message.conversation_id != conv.id or message.role != "assistant":
         raise not_found("message")
     meta = _knowledge_of(message)
-    if meta is None or not meta.get("used"):
+    if meta is None or not (meta.get("used") or meta.get("from_answers")):
         raise AppError("not_from_documents", 409)
-    # Security levels R11, T7: refused when the model the conversation is on may not have it.
-    level = documents.answer_level(session, message) or levels.SECRET
-    if added and not levels.answer_allows(level, levels.route_of(conv.current_provider)):
+    # Security levels R11, T7: refused when the model the conversation is on may not have it. No
+    # level: it repeats an answer from files of the conversation only.
+    level = documents.answer_level(session, message)
+    if (
+        level is not None
+        and added
+        and not levels.answer_allows(level, levels.route_of(conv.current_provider))
+    ):
         raise AppError("level_not_allowed", 409)
     meta["added"] = added
     message.knowledge = json.dumps(meta, separators=(",", ":"))

@@ -376,6 +376,7 @@ def remove(session: Session, doc_id: str) -> None:
     # Evidence takes plain codes only: "Web page" is recorded as "web-page".
     kind = doc.kind.lower().replace(" ", "-")
     collection = doc.collection
+    levels.keep_for_answers(session, doc_id)
     repo.delete(session, doc)
     if repo.count_in(session, collection) == 0:
         # Security levels C3, B3: an emptied collection goes back to SECRET, so a new one of the

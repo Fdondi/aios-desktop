@@ -252,6 +252,14 @@ def lowered(before: str, after: str) -> bool:
     return rank(after) < rank(before)
 
 
+def answer_docs(session: Session, message: Message) -> list[str]:
+    """The documents an answer was written from, also through answers it may repeat."""
+    meta = json.loads(message.knowledge or "{}")
+    found = [*(meta.get("doc_ids") or []), *(meta.get("seen_docs") or [])]
+    rows = select(MessageSource.doc_id).where(MessageSource.message_id == message.id)
+    return [*(d for d in found if isinstance(d, str)), *session.scalars(rows).all()]
+
+
 def of_answer(session: Session, message: Message) -> str | None:
     """The level of an answer written from documents (R9, R10, R11): the level it was written
     at, raised when a source was raised since; never lowered (C12, C16). An answer from before
@@ -260,16 +268,25 @@ def of_answer(session: Session, message: Message) -> str | None:
         meta = json.loads(message.knowledge or "{}")
     except ValueError:
         return None
-    if not isinstance(meta, dict) or not meta.get("used"):
+    if not isinstance(meta, dict):
         return None
-    ids = [d for d in meta.get("doc_ids") or [] if isinstance(d, str)]
-    ids += [
-        d
-        for (d,) in session.execute(
-            select(MessageSource.doc_id).where(MessageSource.message_id == message.id)
-        ).all()
-    ]
-    return of_sources(session, ids, known(meta.get("level")))
+    # One that may repeat such an answer has that answer's level and documents ("seen_docs").
+    if not (meta.get("used") or (meta.get("from_answers") and meta.get("level"))):
+        return None
+    return of_sources(session, answer_docs(session, message), known(meta.get("level")))
+
+
+def keep_for_answers(session: Session, doc_id: str) -> None:
+    """Before a document is removed: the answers written from it keep the level they have now, so
+    removing a raised document does not lower them (R10, C16)."""
+    sources = select(MessageSource.message_id).where(MessageSource.doc_id == doc_id)
+    for message in session.scalars(
+        select(Message).where(Message.knowledge.contains(doc_id) | Message.id.in_(sources))
+    ).all():
+        level = of_answer(session, message)
+        if level is not None and message.knowledge:
+            meta = {**json.loads(message.knowledge), "level": level}
+            message.knowledge = json.dumps(meta, separators=(",", ":"))
 
 
 def of_document(session: Session, document: Document) -> str | None:

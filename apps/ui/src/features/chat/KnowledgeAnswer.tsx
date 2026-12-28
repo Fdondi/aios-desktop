@@ -224,7 +224,7 @@ export function KnowledgeFooter({ message, isLast, generating, onAskAgainWith }:
 
   return (
     <div className="mt-2 flex max-w-[760px] flex-col gap-1.5">
-      {k.used && k.level && (
+      {(k.used || !!k.from_answers) && k.level && (
         // Security levels F9: the answer's level, the highest of its sources (R9, R10).
         <div className="flex items-center gap-1.5 text-2xs leading-4 text-ink-50">
           <span>Security level</span>
@@ -296,7 +296,8 @@ export function KnowledgeFooter({ message, isLast, generating, onAskAgainWith }:
 
       {coverage && (k.used || k.reason) && <p className="text-2xs leading-4 text-ink-50 tabular">{coverage}</p>}
 
-      {k.used && <SendAlong message={message} added={!!k.added} />}
+      {/* One another AI model wrote after such an answer read only what was allowed to go there. */}
+      {(k.used || (!!k.from_answers && message.provider === 'local')) && <SendAlong message={message} added={!!k.added} />}
 
       {k.offer_check && !check && isLast && (
         <div className="flex flex-wrap items-center gap-2 text-xs leading-4.5 text-ink-soft">
@@ -341,7 +342,7 @@ function SendAlong({ message, added }: { message: Message; added: boolean }) {
   if (along.kind === 'stays') return <p className="text-xs leading-4.5 text-ink-soft">{along.line}</p>
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs leading-4.5 text-ink-soft">
-      <span>{added ? 'This answer is sent to the AI model this conversation now uses.' : 'This answer came from your documents, so it stays on this computer.'}</span>
+      <span>{added ? 'This answer is sent to the AI model this conversation now uses.' : message.knowledge.used ? 'This answer came from your documents, so it stays on this computer.' : 'This answer may repeat one that came from your documents, so it stays on this computer.'}</span>
       <Button size="sm" variant="ghost" onClick={() => void api.checks.addAnswer(message.conversation_id, message.id, !added)}>
         {added ? 'Keep it on this computer' : 'Send this answer too'}
       </Button>

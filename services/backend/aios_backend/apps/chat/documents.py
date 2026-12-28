@@ -154,12 +154,47 @@ def stays_behind(session: Session, message: Message, provider: str) -> bool:
     if provider == "local":
         return False
     meta = _meta(message)
-    if not (meta.get("used") or meta.get("from_files")):
+    direct = meta.get("used") or meta.get("from_files")
+    if not (direct or meta.get("from_answers")):
         return False
-    if not meta.get("added"):
+    # One written off this computer after such an answer read only what was allowed to go there:
+    # it needs no adding, but its level still counts.
+    if not meta.get("added") and (direct or message.provider == "local"):
         return True
     level = answer_level(session, message)
     return level is not None and not levels.answer_allows(level, levels.route_of(provider))
+
+
+def _repeat_mark(session: Session, seen: list[Message]) -> dict[str, Any]:
+    """The mark of a text that may repeat the answers ``seen``: the highest of their levels, and
+    their documents, so it is raised with them (R9, R10). No level: files of the conversation."""
+    meta: dict[str, Any] = {"from_answers": len(seen)}
+    level = levels.highest(answer_level(session, m) for m in seen)
+    if level is not None:
+        docs = {d for m in seen for d in levels.answer_docs(session, m)}
+        meta |= {"level": level, "seen_docs": sorted(docs)}
+    return meta
+
+
+def _any_mark(message: Message) -> bool:
+    return any(_meta(message).get(k) for k in ("used", "from_files", "from_answers"))
+
+
+def mark_of_old_text(session: Session, message: Message) -> dict[str, Any] | None:
+    """The mark an answer needs if its present text comes back after it was asked again."""
+    return _repeat_mark(session, [message]) if _any_mark(message) else None
+
+
+def keep_old_mark(message: Message, old: dict[str, Any] | None) -> None:
+    if old is not None:
+        meta = {**(_meta(message) or {"kind": "none", "used": False}), "before": old}
+        message.knowledge = json.dumps(meta, separators=(",", ":"))
+
+
+def old_text_is_back(message: Message) -> None:
+    """The provider refused, so the earlier answer came back: with the mark it had."""
+    old = _meta(message).get("before")
+    message.knowledge = json.dumps({"kind": "none", "used": False, **old}) if old else None
 
 
 def _earlier(history: list[Message]) -> tuple[str | None, list[str]]:

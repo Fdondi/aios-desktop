@@ -198,6 +198,9 @@ class Summary(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # Fields this version does not understand, kept from an imported Project Package (MVP 9.5).
     extensions: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+    # The ids of the answers it was made from (JSON list): when one of them may not go to a model
+    # any more, neither may the summary. None: not known, so any answer it covers counts.
+    read_answers: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Provider(Timestamps, Base):
