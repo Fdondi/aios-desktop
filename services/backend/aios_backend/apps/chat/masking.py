@@ -42,6 +42,7 @@ from aios_backend.apps.chat.schemas import (
     MaskPreviewOut,
     MaskRecordOut,
     MaskSegment,
+    MaskUnsure,
 )
 from aios_backend.errors import AppError, not_found
 from aios_backend.library import door
@@ -54,6 +55,9 @@ log = get_logger("chat.masking")
 
 # A move shows at most this many messages in Review (the newest).
 PREVIEW_MESSAGES = 200
+
+# ``MaskingValue.choice`` of a copy the person hid ("Hide this one"); its value is the copy's id.
+HIDE_COPY = "hide_copy"
 
 
 class Masking:
@@ -137,12 +141,15 @@ def rules(
     values = repo.masking_values(session, conv.id)
     send = [v.value for v in values if v.choice == "send"]
     hidden = [v.value for v in values if v.choice == "hide"]
+    copies = [v.value for v in values if v.choice == HIDE_COPY]
     light = (
         privacy_rules.LIGHT_RULE_OFF
         if resource_of(conv, resource_id, model_id) == "perplexity"
         else frozenset()
     )
-    return privacy.policy(off, (*hide, *hidden), allow, (), (*send, *send_once), light_off=light)
+    return privacy.policy(
+        off, (*hide, *hidden), allow, (), (*send, *send_once), light_off=light, hide_here=copies
+    )
 
 
 def table(session: Session, conversation_id: str) -> dict[str, str]:
@@ -358,6 +365,28 @@ def set_choice(session: Session, conv: Conversation, value: str, choice: str | N
     log_event(log, "masking_choice", choice=choice or "none")
 
 
+def set_copy(session: Session, conv: Conversation, copy: str, hide: bool) -> None:
+    """ "Hide this one": a copy of a name typed in lower case, hidden in this conversation's
+    requests from now on; or sent as written again. Kept as the copy's id, never its text."""
+    rows = [r for r in repo.masking_values(session, conv.id) if r.choice == HIDE_COPY]
+    row = next((r for r in rows if r.value == copy), None)
+    if hide and row is None:
+        repo.add_masking_value(
+            session,
+            MaskingValue(
+                id=str(uuid.uuid4()),
+                conversation_id=conv.id,
+                value=copy,
+                category="",
+                choice=HIDE_COPY,
+            ),
+        )
+    elif not hide and row is not None:
+        session.delete(row)
+    session.flush()
+    log_event(log, "masking_copy", hide=hide)
+
+
 # ------------------------------------------------------------------ what would be sent
 def _segments(text: str, found: list[Found]) -> list[MaskSegment]:
     out: list[MaskSegment] = []
@@ -438,8 +467,11 @@ def preview_out(
     }
     details: list[MaskDetail] = []
     seen: set[tuple[str, str]] = set()
-    found = [f for _, p in (*messages, *(parts or [])) for f in p.found]
-    for f in found:
+    shown = [p for _, p in (*messages, *(parts or []))]
+    unsure = [u for p in shown for u in p.unsure]
+    copies = {(id(p), u.start, u.end) for p in shown for u in p.unsure}
+    found = [f for p in shown for f in p.found]
+    for f in (f for p in shown for f in p.found if (id(p), f.start, f.end) not in copies):
         if f.action == "age":
             continue
         mark = (f.category, f.value.strip().casefold())
@@ -489,6 +521,12 @@ def preview_out(
                 segments=_segments(p.part.text, p.found),
             )
             for page, p in parts or []
+        ],
+        unsure=[
+            MaskUnsure(
+                id=u.id, value=u.value, name=u.name, key=u.key, before=u.before, after=u.after
+            )
+            for u in unsure
         ],
     )
 

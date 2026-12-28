@@ -5,8 +5,10 @@ From a person's name of two words or more ("Sara Bianchi"): the surname alone, t
 the surname ("S. Bianchi"), the reversed order ("Bianchi Sara", "Bianchi, Sara") and joined forms
 ("Sara_Bianchi"). Capitals need no form: known values are found whatever their case, a single word
 only as written, capitalised or in capitals. A first name alone is not a form in B9 and initials
-alone are too short (C5), so neither is linked, nor a surname that is also a word (C4): a common
-word, or one the text writes in lower case ("a rose"). A form two names share keeps a placeholder
+alone are too short (C5), so neither is linked, nor a surname that is a common word (C4). A
+capitalised surname is a name even where the text also writes the word in lower case ("Maria Rose
+grows a rose": "Rose" alone is hidden; the copy in lower case is the person's to choose, in
+``masker``). A form two names share keeps a placeholder
 of its own, still hidden (C3). A title and a surname the entity model found together ("Mr Greco")
 stand for the one name with that surname.
 From a company with a legal form: its name without it.
@@ -33,7 +35,6 @@ PARTICLES = frozenset(
 TITLES = frozenset("mr mrs ms miss dr prof sig sig.ra signor signora dott dott.ssa avv ing".split())
 _INITIAL = re.compile(r"[A-Z]\.?")
 # A word on its own: not part of an email, a file name or a user name (sara.bianchi@, sara_bianchi).
-_WORD = re.compile(r"(?<![\w@])(?<!\w[.-])[^\W\d_]+(?![\w@]|[.-]\w)")
 
 
 def _titled(words: list[str]) -> str | None:
@@ -43,7 +44,7 @@ def _titled(words: list[str]) -> str | None:
     return None
 
 
-def _person(name: str, lower: set[str]) -> list[str]:
+def _person(name: str) -> list[str]:
     words = name.split()
     core = [w for w in words if w.casefold() not in PARTICLES]
     shapes = {"upper" if w.isupper() else "title" if w[:1].isupper() else "lower" for w in core}
@@ -70,26 +71,23 @@ def _person(name: str, lower: set[str]) -> list[str]:
             for a, b in ((first, joined), (joined, first))
         ),
     ]
-    if " " in surname or surname.casefold() not in (not_names() | lower):
+    if " " in surname or surname.casefold() not in not_names():
         forms.append(surname)
     return forms
 
 
-def _company(name: str, lower: set[str]) -> list[str]:
+def _company(name: str) -> list[str]:
     base = LEGAL_FORM.sub("", name).strip()
-    if not base or base == name.strip() or base.casefold() in (not_names() | lower):
+    if not base or base == name.strip() or base.casefold() in not_names():
         return []
     return [base]
 
 
-def linked(
-    names: Mapping[str, str], texts: Iterable[str] = (), fixed: Iterable[str] = ()
-) -> dict[str, tuple[str, str]]:
-    """``names``: the values found or known -> category; ``texts``: the request, for the words it
-    writes in lower case; ``fixed``: values the conversation already gave a placeholder. Returns
-    form -> (the value it stands for, category). A form two values share stands for itself."""
+def linked(names: Mapping[str, str], fixed: Iterable[str] = ()) -> dict[str, tuple[str, str]]:
+    """``names``: the values found or known -> category; ``fixed``: values the conversation
+    already gave a placeholder. Returns form -> (the value it stands for, category). A form two
+    values share stands for itself."""
     kept = {v.strip().casefold() for v in fixed}
-    lower = {w for t in texts for w in _WORD.findall(t) if w.islower()}
     owners: dict[str, set[str]] = {}
     first: dict[str, tuple[str, str, str]] = {}
     titled: list[tuple[str, str]] = []
@@ -99,9 +97,9 @@ def linked(
             titled.append((name, surname))
             continue
         if category == "PERSON":
-            forms = _person(name, lower)
+            forms = _person(name)
         elif category == "COMPANY":
-            forms = _company(name, lower)
+            forms = _company(name)
         else:
             forms = []
         for form in forms:

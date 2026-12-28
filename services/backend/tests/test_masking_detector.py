@@ -242,13 +242,14 @@ def test_ac_dm_c4_c5_a_first_name_or_initials_alone_are_left(
     assert out == "[PERSON_1] sent the bill. Bill paid it, BT signed."
 
 
-def test_ac_dm_c4_a_surname_that_is_also_a_word_is_linked_only_inside_the_name(
+def test_ac_dm_c4_a_capitalised_surname_is_hidden_even_where_the_text_writes_the_word(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ "rose" is written in lower case in the text, so Rose alone may be the flower."""
+    """Capitalised, Rose is the person, whatever else the text writes in lower case; "a rose"
+    goes as written (on purpose, not C4 as written: ADR 0023)."""
     monkeypatch.setattr(rules_module, "ENTITIES", _model(("Anna Rose", "PERSON")))
     out = _content("Anna Rose planted a rose. Ms Rose waters it. Rose, Anna signed.")
-    assert out == "[PERSON_1] planted a rose. Ms Rose waters it. [PERSON_1] signed."
+    assert out == "[PERSON_1] planted a rose. Ms [PERSON_1] waters it. [PERSON_1] signed."
 
 
 def test_a_single_word_name_is_linked_only_as_written_capitalised_or_in_capitals(
@@ -264,7 +265,6 @@ def test_a_single_word_name_is_linked_only_as_written_capitalised_or_in_capitals
         # Cells of a sheet read across a line break, a heading read with the name, a job title.
         ("Notes\nCustomer", "Notes\nCustomer: Bellini. Customer: Rossi. Customer: Vogel."),
         ("AHMED KHAN Senior Data", "AHMED KHAN Senior Data Engineer. Head of Data, Data team."),
-        ("Finance Manager", "Fatima, Finance Manager. Ask the Manager. A manager signs."),
     ],
 )
 def test_a_find_that_does_not_look_like_a_name_spreads_no_forms(
@@ -273,6 +273,14 @@ def test_a_find_that_does_not_look_like_a_name_spreads_no_forms(
     monkeypatch.setattr(rules_module, "ENTITIES", _model((found, "PERSON")))
     out = _content(text)
     assert out.count("[PERSON_") == 1 and out.startswith(text[: text.index(found)] + "[PERSON_1]")
+
+
+def test_a_job_title_read_as_a_name_is_hidden_like_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It has a name's shape, so its last word is hidden where capitalised: too much, never too
+    little."""
+    monkeypatch.setattr(rules_module, "ENTITIES", _model(("Finance Manager", "PERSON")))
+    out = _content("Fatima, Finance Manager. Ask the Manager. A manager signs.")
+    assert out == "Fatima, [PERSON_1]. Ask the [PERSON_1]. A manager signs."
 
 
 def test_ac_dm_c1_a_name_the_conversation_hides_links_its_forms(no_model: None) -> None:

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { KnowledgeCollectionInfo, KnowledgeDetails, MaskPreview, MaskRecord } from '@aios/bridge-contract'
@@ -126,6 +126,25 @@ describe('documents in Allow once', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Release this document' }))
     await waitFor(() => expect(release).toHaveBeenCalledWith('d3', { released: true }))
     expect(await screen.findByText('14 details hidden')).toBeTruthy()
+  })
+
+  it('shows a name typed in lower case in its sentence, and hides that copy alone (B11)', async () => {
+    const copy = { id: 'a'.repeat(32), value: 'rossi', name: 'Marco Rossi', key: null, before: 'Can you ask ', after: ' about the deposit?' }
+    const asked = preview({ ...NOTHING, unsure: [copy, { ...copy, id: 'b'.repeat(32), before: 'Then ', after: ' left.' }] })
+    const hide = vi.spyOn(bridge().conversations, 'maskingCopy').mockResolvedValue(undefined as never)
+    show()
+    const answer = askAllowOnce('c1', false, 'Can you ask rossi about the deposit? Then rossi left.')
+    expect(await screen.findByText('Written in lower case: a name or a word?')).toBeTruthy()
+    const rows = within(screen.getByRole('list', { name: 'Words that may be a name' })).getAllByRole('listitem')
+    expect(rows[0].textContent).toContain('Can you ask rossi about the deposit?')
+    expect(within(rows[0]).getByText('Sent as it is')).toBeTruthy()
+    asked.mockResolvedValue({ ...NOTHING, prepared_id: 'prepared-2', unsure: [{ ...copy, key: 'PERSON_1' }, { ...copy, id: 'b'.repeat(32), before: 'Then ', after: ' left.' }] })
+    fireEvent.click(within(rows[0]).getByRole('switch'))
+    await waitFor(() => expect(hide).toHaveBeenCalledWith('c1', 'a'.repeat(32), true))
+    expect(await screen.findByText('Hidden as [PERSON_1], like Marco Rossi')).toBeTruthy()
+    expect(within(screen.getAllByRole('listitem')[1]).getByText('Sent as it is')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    expect(await answer).toMatchObject({ allowed: true, preparedId: 'prepared-2' })
   })
 
   it('a message with no documents is asked about as before', async () => {

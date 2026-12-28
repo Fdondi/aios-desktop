@@ -88,6 +88,7 @@ const bridge: AiosBridge = {
     continueLocally: (id, input) => invoke("conversations.continueLocally", id, input),
     maskingPreview: (id, input) => invoke("conversations.maskingPreview", id, input),
     maskingChoice: (id, value, choice) => invoke("conversations.maskingChoice", id, value, choice),
+    maskingCopy: (id, copy, hide) => invoke("conversations.maskingCopy", id, copy, hide),
     maskingRecord: (id, messageId) => invoke("conversations.maskingRecord", id, messageId),
     generation: (id) => invoke("conversations.generation", id),
     stop: (id) => invoke("conversations.stop", id),

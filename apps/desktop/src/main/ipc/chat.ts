@@ -19,6 +19,7 @@ import {
   KnowledgeIds,
   KnowledgeMode,
   MaskChoice,
+  MaskCopyId,
   MaskPreview,
   MaskPreviewInput,
   MaskRecord,
@@ -159,6 +160,9 @@ export const chatHandlers: Record<string, Handler> = {
       value: z.string().min(1).max(2000).parse(value),
       choice: MaskChoice.parse(choice),
     });
+  },
+  "conversations.maskingCopy": async (b, id, copy, hide) => {
+    await b.client.request("PUT", `${conv(id)}/masking/copies`, { id: MaskCopyId.parse(copy), hide: z.boolean().parse(hide) });
   },
   "conversations.maskingRecord": async (b, id, messageId) =>
     MaskRecord.parse(await b.client.request("GET", `${conv(id)}/messages/${Id.parse(messageId)}/masking`)),

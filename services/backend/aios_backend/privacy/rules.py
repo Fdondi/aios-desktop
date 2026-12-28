@@ -43,6 +43,8 @@ class Policy:
     health: tuple[str, ...] = ()
     # Values the person chose to send as they are (this time, or always in this conversation).
     send: tuple[str, ...] = ()
+    # Copies of a hidden name typed in lower case the person chose to hide (``occurrence``).
+    hide_here: tuple[str, ...] = ()
     # Categories that are never switched off, never dropped by the never-hide list and never sent.
     locked: frozenset[str] = LOCKED
     # The organisation's always-hide words (operator.json): like ``locked``, never dropped by the
@@ -72,6 +74,7 @@ def policy(
     send: Iterable[str] = (),
     *,
     light_off: Iterable[str] = (),
+    hide_here: Iterable[str] = (),
 ) -> Policy:
     """A policy from stored settings; unknown or locked categories in ``off`` are ignored. The
     organisation's locked categories and always-hide words (operator.json) are added here."""
@@ -82,6 +85,7 @@ def policy(
         allow=tuple(allow),
         health=tuple(health),
         send=tuple(send),
+        hide_here=tuple(hide_here),
         locked=locked,
         org_hide=tuple(ORG_HIDE),
         light_off=frozenset(c for c in light_off if c in SWITCHABLE and c not in locked),

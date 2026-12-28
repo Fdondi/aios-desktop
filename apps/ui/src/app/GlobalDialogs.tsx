@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { RadioCard, RadioGroup } from '@/components/ui/fields'
 import { Callout } from '@/components/ui/feedback'
 import { MaskDocuments } from '@/features/chat/masking/MaskDocuments'
+import { MaskUnsure } from '@/features/chat/masking/MaskUnsure'
 import { MaskReview } from '@/features/chat/masking/MaskReview'
 import { MaskSummary } from '@/features/chat/masking/MaskSummary'
 import { applyHide, applyPick } from '@/features/chat/masking/choices'
@@ -222,6 +223,7 @@ function AllowOnceDialog() {
         cancelLabel="Stay on this computer"
         onConfirm={() => answerAllowOnce(true)}
       >
+        {preview && prompt && <MaskUnsure conversationId={prompt.conversation_id} preview={preview} onChanged={() => refresh(prompt.sendOnce)} />}
         {preview && (
           <div className="mb-3">
             <MaskSummary preview={preview} target={target} onReview={() => updateAllowOnce({ view: 'review' })} backIn={document.sections === null ? 'the plan and the document' : 'the document'} />
@@ -304,6 +306,7 @@ function AllowOnceDialog() {
         </div>
       )}
       {preview && <MaskDocuments preview={preview} onReleased={() => refresh(prompt?.sendOnce ?? [])} />}
+      {preview && prompt && <MaskUnsure conversationId={prompt.conversation_id} preview={preview} onChanged={() => refresh(prompt.sendOnce)} />}
       {preview && (
         <div className="mb-3">
           <MaskSummary preview={preview} target={target} onReview={() => updateAllowOnce({ view: 'review' })} />
