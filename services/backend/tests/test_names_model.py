@@ -52,6 +52,16 @@ def test_a_name_typed_without_capitals_is_hidden(monkeypatch: pytest.MonkeyPatch
     assert _content("call maria by eod from rome") == "call [PERSON_1] by eod from rome"
 
 
+def test_ac_dm_t3_the_models_addresses_and_birth_dates_are_hidden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    text = "Lives at Vesterbrogade 44. Birth: 02/09/1968. Again 02/09/1968."
+    _use(monkeypatch, _reader(("Vesterbrogade 44", "ADDRESS"), ("02/09/1968", "DATE_OF_BIRTH")))
+    assert _content(text) == (
+        "Lives at [ADDRESS_1]. Birth: [DATE_OF_BIRTH_1]. Again [DATE_OF_BIRTH_1]."
+    )
+
+
 def test_spacy_is_counted_beside_privaite_and_hides_nothing(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

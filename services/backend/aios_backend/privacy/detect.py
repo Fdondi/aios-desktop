@@ -12,6 +12,7 @@ import math
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 
 # Earlier tiers win where two finds overlap (spec section 6): secrets and passwords > card, IBAN,
 # ID > email, phone, URL > always-hide list > entity model. Inside a tier the longer span wins,
@@ -40,8 +41,10 @@ TIER = {
 CATEGORIES = tuple(c for c in TIER if c != "AGE")
 # Found by the entity model (layer B).
 ENTITY_CATEGORIES = ("PERSON", "COMPANY", "PLACE")
+# What an entity model may find: also street addresses and dates of birth the patterns miss.
+MODEL_CATEGORIES = (*ENTITY_CATEGORIES, "ADDRESS", "DATE_OF_BIRTH")
 
-# An entity model: text -> (start, end, category) with category in ENTITY_CATEGORIES.
+# An entity model: text -> (start, end, category) with category in MODEL_CATEGORIES.
 EntityFinder = Callable[[str], Iterable[tuple[int, int, str]]]
 
 
@@ -401,9 +404,14 @@ FINDERS: list[Callable[[str], Iterator[tuple[int, int, str]]]] = [
 ]
 
 
-def _word_list(terms: Iterable[str], cased: bool = False) -> re.Pattern[str] | None:
+def word_list(terms: Iterable[str], cased: bool = False) -> re.Pattern[str] | None:
     """Exact, case-insensitive, whole-word matches of the terms (longest first). ``cased``: only
     as written, capitalised or in capitals (a name that is also a word: Rose, not "a rose")."""
+    return _word_pattern(frozenset(terms), cased)
+
+
+@lru_cache(maxsize=16)  # the same values are looked for in every part of a request
+def _word_pattern(terms: frozenset[str], cased: bool) -> re.Pattern[str] | None:
     clean = {t.strip() for t in terms if t.strip()}
     if cased:
         clean = {f for t in clean for f in (t, t.upper(), t[:1].upper() + t[1:].lower())}
@@ -448,17 +456,17 @@ def find(
     finders: list[tuple[Callable[[str], Iterable[tuple[int, int, str]]], bool]] = [
         (f, False) for f in FINDERS
     ]
-    if (hidden := _word_list((*org_hide, *hide))) is not None:
+    if (hidden := word_list((*org_hide, *hide))) is not None:
         finders.append(
             (lambda t: ((m.start(), m.end(), "TERM") for m in hidden.finditer(t)), False)
         )
-    if (healthy := _word_list(health)) is not None:
+    if (healthy := word_list(health)) is not None:
         finders.append(
             (lambda t: ((m.start(), m.end(), "HEALTH") for m in healthy.finditer(t)), False)
         )
     if entities is not None:
         finders.append(
-            (lambda t: ((s, e, c) for s, e, c in entities(t) if c in ENTITY_CATEGORIES), False)
+            (lambda t: ((s, e, c) for s, e, c in entities(t) if c in MODEL_CATEGORIES), False)
         )
     by_category: dict[str, list[str]] = {}
     for value, category in (known or {}).items():
@@ -467,7 +475,7 @@ def find(
     for category, values in by_category.items():
         word = {v for v in values if category in ENTITY_CATEGORIES and v.strip().isalpha()}
         for group, cased in (([v for v in values if v not in word], False), (word, True)):
-            if (pattern := _word_list(group, cased)) is not None:
+            if (pattern := word_list(group, cased)) is not None:
                 finders.append((_known_finder(pattern, category), True))
     skip = set(off)
     fresh_skip = set(light_off)
