@@ -143,12 +143,16 @@ describe('Collection levels in the library (F1 to F4, F13, C1)', () => {
   const open = (el: HTMLElement) => fireEvent.keyDown(el, { key: 'ArrowDown' })
   const none = () => undefined
 
+  let levels = LIST
+  afterEach(() => {
+    levels = LIST
+  })
   let docs = ['a', 'b', 'c'].map(doc)
   afterEach(() => {
     docs = ['a', 'b', 'c'].map(doc)
   })
   function showLibrary(...lists: KnowledgeCollectionInfo[][]) {
-    vi.spyOn(api.knowledge, 'levels').mockResolvedValue(LIST)
+    vi.spyOn(api.knowledge, 'levels').mockResolvedValue(levels)
     const collections = vi.spyOn(api.knowledge, 'collections')
     for (const list of lists.slice(0, -1)) collections.mockResolvedValueOnce(list)
     collections.mockResolvedValue(lists[lists.length - 1])
@@ -188,6 +192,18 @@ describe('Collection levels in the library (F1 to F4, F13, C1)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lower the level' }))
     await waitFor(() => expect(set).toHaveBeenCalledWith('Board', 'secret', true))
     expect(await screen.findByText(LEVEL_LINES.autoAgain)).toBeTruthy()
+  })
+
+  it('F3: lowering to a level linked AI models may use says what is sent, before anything changes', async () => {
+    levels = { ...LIST, levels: LIST.levels.map((l) => ({ ...l, choosable: true, why_not: null })) }
+    const set = showLibrary([info()])
+    open(await levelButton())
+    await waitFor(async () => expect((await item('GENERAL RELEASE')).getAttribute('data-disabled')).toBeNull())
+    fireEvent.click(await item('GENERAL RELEASE'))
+    const dialog = (await screen.findByText('Lower Board to GENERAL RELEASE?')).closest('[role="alertdialog"], [role="dialog"]') as HTMLElement
+    expect(within(dialog).getByText(/AIOS can miss one/)).toBeTruthy()
+    expect(within(dialog).getByText('Names of people, companies and places are sent as they are written.')).toBeTruthy()
+    expect(set).not.toHaveBeenCalled()
   })
 
   const withOwn = () => [{ ...doc('a'), level: 'top_secret', own_level: 'top_secret' } as KnowledgeDoc, { ...doc('b'), own_level: 'confidential' } as KnowledgeDoc, doc('c')]

@@ -12,8 +12,9 @@ Five levels, each a rule (D1); each step down allows one thing more:
 * restricted: also linked AI models, with private details hidden (Document masking);
 * general_release: also linked AI models, with names sent as written (R8).
 
-Levels 4 and 5 need the door of Document masking (D8). It is not in this build, so they cannot
-be chosen (C19, T15) and no document goes to a linked AI model.
+Levels 4 and 5 need the door of Document masking (D8, ``library.door``). When the organisation
+keeps documents on this computer the door is shut: they cannot be chosen (C19, T15), and no
+document goes to a linked AI model.
 
 The codes are never mixed with a project's class, where ``restricted`` is the strictest (B2).
 A level AIOS cannot read counts as SECRET (C20). The organisation's lowest level (R14) is applied
@@ -48,8 +49,9 @@ LOCAL: Final = "local"  # an answer kept for the AI on this computer
 COMPANY: Final = "company"  # the organisation's own AI server
 LINKED: Final = "linked"  # a linked AI model (a cloud resource)
 
-# The door of Document masking (D8, B6) is not in this build: RESTRICTED and GENERAL RELEASE
-# cannot be chosen, and nothing goes to a linked AI model (C19).
+# The door of Document masking (D8, B6), opened when the app starts unless operator.json keeps
+# documents here or switched masking off. Shut: RESTRICTED and GENERAL RELEASE cannot be chosen,
+# and nothing goes to a linked AI model (C19).
 DOOR: bool = False
 # The organisation's lowest level (R14, B13), from operator.json; set when the app starts.
 # None: no lowest level.
@@ -126,7 +128,7 @@ def why_not(level: str) -> str | None:
     low = floor()
     if low is not None and rank(level) < rank(low):
         return f"Your organisation keeps documents at {LABELS[low]} or above."
-    return "Not in this version of AIOS: it needs the masking for linked AI models."
+    return "Your organisation keeps documents on this computer."
 
 
 def allows(level: str, route: str) -> bool:

@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from aios_backend import retrieval
-from aios_backend.apps.knowledge import passages
+from aios_backend.apps.knowledge import finds, passages
 from aios_backend.apps.knowledge import repository as repo
 from aios_backend.apps.knowledge.schemas import (
     CollectionOut,
@@ -39,6 +39,7 @@ from aios_backend.apps.knowledge.schemas import (
 )
 from aios_backend.errors import AppError, not_found
 from aios_backend.library import catalogue, levels, meaning, reader
+from aios_backend.privacy import documents
 from db.models import KnowledgeDoc, SavedResult
 
 ONE_BY_ONE = "Added one by one"
@@ -69,7 +70,10 @@ def _origin(saved: SavedResult | None) -> SavedOriginOut | None:
 
 
 def _out(
-    doc: KnowledgeDoc, saved: SavedResult | None = None, collection_level: str | None = None
+    doc: KnowledgeDoc,
+    saved: SavedResult | None = None,
+    collection_level: str | None = None,
+    counts: dict[str, int] | None = None,
 ) -> KnowledgeDocOut:
     return KnowledgeDocOut(
         level=levels.effective(collection_level, doc.level),
@@ -89,6 +93,7 @@ def _out(
         doc_date=catalogue.as_utc(doc.doc_date),
         version=doc.version,
         saved=_origin(saved),
+        private=finds.private_out(doc, counts) if doc.status == READY else None,
         **_reading(doc),
     )
 
@@ -300,8 +305,10 @@ def _checked(path_text: str) -> Path:
 def list_docs(session: Session) -> list[KnowledgeDocOut]:
     saved = repo.saved_by_doc(session)
     by_collection = levels.collection_levels(session)
+    counts = repo.find_counts(session)
     return [
-        _out(d, saved.get(d.id), by_collection.get(d.collection)) for d in repo.all_docs(session)
+        _out(d, saved.get(d.id), by_collection.get(d.collection), counts.get(d.id))
+        for d in repo.all_docs(session)
     ]
 
 
@@ -392,6 +399,7 @@ def collections(session: Session) -> list[CollectionOut]:
     scopes = repo.scopes(session)
     summaries = repo.collection_summaries(session)
     by_collection = levels.collection_levels(session)
+    counts = repo.linked_counts(session, documents.version())
     out = []
     for name, count, ready in repo.collections(session):
         own = by_collection.get(name, levels.DEFAULT)
@@ -406,6 +414,8 @@ def collections(session: Session) -> list[CollectionOut]:
                 level=level,
                 own_level=own,
                 set_by_organisation=level != own,
+                stay_here=counts.get(name, (0, 0))[0],
+                checking=counts.get(name, (0, 0))[1],
             )
         )
     return out
@@ -417,6 +427,18 @@ def set_auto_use(session: Session, name: str, auto_use: bool) -> list[Collection
     repo.set_scope(session, name, auto_use)
     repo.record_event(session, "knowledge_scope_changed", actor="user", body={"auto_use": auto_use})
     return collections(session)
+
+
+def set_linked(
+    session: Session, doc_id: str, released: bool | None, kept: bool | None
+) -> KnowledgeDocOut:
+    return _one(session, finds.set_linked(session, doc_id, released, kept))
+
+
+def _one(session: Session, doc: KnowledgeDoc) -> KnowledgeDocOut:
+    level = levels.collection_level(session, doc.collection)
+    counts = repo.find_counts(session, doc.id).get(doc.id)
+    return _out(doc, repo.saved_result(session, doc.id), level, counts)
 
 
 # ------------------------------------------------------------------ security levels (v1.0)
@@ -526,8 +548,7 @@ def set_doc_level(
         repo.drop_collection_summary(session, doc.collection)  # C4, B15
     _changed(session, "document", before, after, 1)
     session.flush()
-    saved = repo.saved_result(session, doc.id)
-    return _out(doc, saved, collection_level)
+    return _one(session, doc)
 
 
 def search_model(session: Session, files: Any) -> SearchModelOut:

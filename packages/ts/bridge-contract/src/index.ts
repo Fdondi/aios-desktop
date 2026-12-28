@@ -147,6 +147,23 @@ export const Restored = z.object({
 });
 export type Restored = z.infer<typeof Restored>;
 
+/** Why a document stays on this computer: a password or key, or health details, was found in it,
+ * or the person keeps it here (Document masking specs F6, F7). */
+export const StaysReason = z.enum(["password", "health", "kept"]);
+export type StaysReason = z.infer<typeof StaysReason>;
+
+export const KnowledgePrivate = z.object({
+  checked: z.boolean(),
+  counts: z.record(z.string(), z.number().int()),
+  /** Empty: nothing holds it back. */
+  stays: z.array(StaysReason),
+  /** What was found that holds a document back, also when the person released it. */
+  held: z.array(StaysReason),
+  released: z.boolean(),
+  kept: z.boolean(),
+});
+export type KnowledgePrivate = z.infer<typeof KnowledgePrivate>;
+
 /** Security levels of My secure knowledge (Security levels spec v1.0, B2), strictest first.
  * Never mixed with a project's class, where `restricted` is the strictest. */
 export const SecurityLevel = z.enum(["top_secret", "secret", "confidential", "restricted", "general_release"]);
@@ -204,12 +221,36 @@ export const KnowledgeDoc = z.object({
     })
     .nullable()
     .optional(),
+  /** Its private details, counted by kind, and whether it may go to a linked model. */
+  private: KnowledgePrivate.nullable().optional(),
   /** Security levels (F5, R3): the level that counts, and its own level when it was raised above
    * its collection (null: Same as the collection). */
   level: SecurityLevel.optional(),
   own_level: SecurityLevel.nullable().optional(),
 });
 export type KnowledgeDoc = z.infer<typeof KnowledgeDoc>;
+
+/** One private detail of a document, with the words around the place it first stands (F4). */
+export const KnowledgeFind = z.object({
+  value: z.string(),
+  kind: z.string(),
+  times: z.number().int(),
+  hidden: z.boolean(),
+  by: z.enum(["aios", "person"]),
+  /** A password or key, or what the organisation fixed: always hidden. */
+  locked: z.boolean(),
+  place: z.string(),
+  before: z.string(),
+  after: z.string(),
+});
+export type KnowledgeFind = z.infer<typeof KnowledgeFind>;
+
+export const KnowledgeDetails = z.object({
+  doc_id: z.string(),
+  total: z.number().int(),
+  finds: z.array(KnowledgeFind),
+});
+export type KnowledgeDetails = z.infer<typeof KnowledgeDetails>;
 
 /** What adding a folder would copy, shown before anything is added. */
 export const FolderPreview = z.object({
@@ -241,6 +282,9 @@ export const KnowledgeCollectionInfo = z.object({
   ready: z.number().int(),
   auto_use: z.boolean(),
   summary: z.string().nullable().optional(),
+  /** Of its ready documents: those that stay here, and those not checked yet. */
+  stay_here: z.number().int().optional(),
+  checking: z.number().int().optional(),
   /** Security levels (F1, F13): the level that counts, the one the person gave it, and whether
    * the organisation's lowest level holds it above that. */
   level: SecurityLevel.optional(),
@@ -2111,6 +2155,12 @@ export interface AiosBridge {
     collections(): Promise<KnowledgeCollectionInfo[]>;
     /** Leave a collection out of automatic use, or use it again. Chosen files still work. */
     setAutoUse(name: string, autoUse: boolean): Promise<KnowledgeCollectionInfo[]>;
+    /** A document's private details, each in its sentence. */
+    privateDetails(id: string): Promise<KnowledgeDetails>;
+    /** Hide a value in the whole document (true), do not hide it (false), or as AIOS found it. */
+    correctDetail(id: string, value: string, hidden: boolean | null): Promise<KnowledgeDetails>;
+    /** Release a held-back document, or keep a document on this computer. */
+    setLinkedDocument(id: string, change: { released?: boolean; kept?: boolean }): Promise<KnowledgeDoc>;
     /** Security levels: the five levels for the picker, and which can be chosen (F1, F13, C19). */
     levels(): Promise<SecurityLevels>;
     /** A collection's level (F2, F3). Raising takes effect at once; lowering needs `confirmed`, set

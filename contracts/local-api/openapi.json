@@ -1001,6 +1001,11 @@
             "title": "Auto Use",
             "type": "boolean"
           },
+          "checking": {
+            "default": 0,
+            "title": "Checking",
+            "type": "integer"
+          },
           "documents": {
             "title": "Documents",
             "type": "integer"
@@ -1041,6 +1046,11 @@
             "default": false,
             "title": "Set By Organisation",
             "type": "boolean"
+          },
+          "stay_here": {
+            "default": 0,
+            "title": "Stay Here",
+            "type": "integer"
           },
           "summary": {
             "anyOf": [
@@ -1491,6 +1501,34 @@
           }
         },
         "title": "ConversationPatch",
+        "type": "object"
+      },
+      "CorrectionIn": {
+        "description": "Hide a value in the whole document, do not hide it, or (null) as AIOS found it (F5).",
+        "properties": {
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden"
+          },
+          "value": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "hidden"
+        ],
+        "title": "CorrectionIn",
         "type": "object"
       },
       "DataPaths": {
@@ -4356,6 +4394,16 @@
             "title": "Parts Read",
             "type": "integer"
           },
+          "private": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrivateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "problem": {
             "anyOf": [
               {
@@ -4719,6 +4767,35 @@
           }
         },
         "title": "LinkIn",
+        "type": "object"
+      },
+      "LinkedDocIn": {
+        "description": "Release a held-back document, or keep a document on this computer (F7).",
+        "properties": {
+          "kept": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kept"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released"
+          }
+        },
+        "title": "LinkedDocIn",
         "type": "object"
       },
       "LinkedResourceOut": {
@@ -6785,6 +6862,145 @@
           "providers"
         ],
         "title": "PriceListOut",
+        "type": "object"
+      },
+      "PrivateDetailsOut": {
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "finds": {
+            "items": {
+              "$ref": "#/components/schemas/PrivateFindOut"
+            },
+            "title": "Finds",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "doc_id",
+          "total",
+          "finds"
+        ],
+        "title": "PrivateDetailsOut",
+        "type": "object"
+      },
+      "PrivateFindOut": {
+        "description": "One private detail and the words around the place it first stands (F4).",
+        "properties": {
+          "after": {
+            "default": "",
+            "title": "After",
+            "type": "string"
+          },
+          "before": {
+            "default": "",
+            "title": "Before",
+            "type": "string"
+          },
+          "by": {
+            "enum": [
+              "aios",
+              "person"
+            ],
+            "title": "By",
+            "type": "string"
+          },
+          "hidden": {
+            "default": true,
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "locked": {
+            "default": false,
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "place": {
+            "default": "",
+            "title": "Place",
+            "type": "string"
+          },
+          "times": {
+            "default": 1,
+            "title": "Times",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "kind",
+          "by"
+        ],
+        "title": "PrivateFindOut",
+        "type": "object"
+      },
+      "PrivateOut": {
+        "description": "A document's private details, counted by kind (F3), and whether it may leave (F6).",
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "held": {
+            "items": {
+              "enum": [
+                "password",
+                "health",
+                "kept"
+              ],
+              "type": "string"
+            },
+            "title": "Held",
+            "type": "array"
+          },
+          "kept": {
+            "default": false,
+            "title": "Kept",
+            "type": "boolean"
+          },
+          "released": {
+            "default": false,
+            "title": "Released",
+            "type": "boolean"
+          },
+          "stays": {
+            "items": {
+              "enum": [
+                "password",
+                "health",
+                "kept"
+              ],
+              "type": "string"
+            },
+            "title": "Stays",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked"
+        ],
+        "title": "PrivateOut",
         "type": "object"
       },
       "ProgramHistoryOut": {
@@ -13958,6 +14174,150 @@
           }
         },
         "summary": "Remove the encrypted copy; the original file is not touched",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/knowledge/{doc_id}/linked": {
+      "put": {
+        "operationId": "set_linked_knowledge__doc_id__linked_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedDocIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeDocOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release a held-back document, or keep a document on this computer",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/knowledge/{doc_id}/private": {
+      "get": {
+        "operationId": "private_details_knowledge__doc_id__private_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateDetailsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The private details AIOS found in a document",
+        "tags": [
+          "knowledge"
+        ]
+      },
+      "put": {
+        "operationId": "correct_private_knowledge__doc_id__private_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateDetailsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hide a value AIOS missed in a document, or unhide a wrong find",
         "tags": [
           "knowledge"
         ]

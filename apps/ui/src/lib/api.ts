@@ -43,7 +43,7 @@ import { askAllowOnce } from './allowOnce'
 import { searchFirst, searchesItself } from './webSearch'
 import { kindOf } from '@/data/knowledge'
 import type { KnowledgeMode } from '@/features/chat/knowledgeUse'
-import type { AddedChatFiles, ChatFile, KnowledgeCheck, KnowledgeCollectionInfo, LibraryProgress, SearchModel, SecurityLevel, SecurityLevels } from '@aios/bridge-contract'
+import type { AddedChatFiles, ChatFile, KnowledgeCheck, KnowledgeCollectionInfo, KnowledgeDetails, LibraryProgress, SearchModel, SecurityLevel, SecurityLevels } from '@aios/bridge-contract'
 import type {
   BackupResult,
   Classification,
@@ -1054,6 +1054,37 @@ export const api = {
         return await bridge().knowledge.collections()
       } catch {
         return []
+      }
+    },
+    /** The private details AIOS found in a document, each in its sentence. */
+    privateDetails: async (id: string): Promise<KnowledgeDetails | null> => {
+      try {
+        return await bridge().knowledge.privateDetails(id)
+      } catch (err) {
+        reportFailure(err, 'Private details not shown')
+        return null
+      }
+    },
+    /** Hide a value in the whole document (true), do not hide it (false), or as AIOS found it. */
+    correctDetail: async (id: string, value: string, hidden: boolean | null): Promise<KnowledgeDetails | null> => {
+      try {
+        const out = await bridge().knowledge.correctDetail(id, value, hidden)
+        void refreshKnowledge().catch(() => undefined)
+        return out
+      } catch (err) {
+        reportFailure(err, 'Not changed')
+        return null
+      }
+    },
+    /** Release a held-back document, or keep a document on this computer. */
+    setLinkedDocument: async (id: string, change: { released?: boolean; kept?: boolean }): Promise<boolean> => {
+      try {
+        await bridge().knowledge.setLinkedDocument(id, change)
+        await Promise.all([refreshKnowledge(), refreshEvents()]).catch(() => undefined)
+        return true
+      } catch (err) {
+        reportFailure(err, 'Not changed')
+        return false
       }
     },
     /** Leave a collection out of automatic use, or use it again. */

@@ -17,15 +17,15 @@ import { Button, IconButton } from '@/components/ui/button'
  * sees here is checked again by the backend, which alone decides (B1).
  */
 
-/** Until the backend answers: the door of Document masking is not in this build (C19). */
-const WITHOUT_DOOR = 'Not in this version of AIOS: it needs the masking for linked AI models.'
+/** Until the backend answers whether documents may go to linked AI models (C19). */
+const NOT_YET = 'AIOS is checking whether this can be chosen.'
 const FALLBACK: SecurityLevels = {
   levels: LEVELS.map((level) => ({
     level,
     label: LEVEL_META[level].label,
     words: LEVEL_META[level].words,
     choosable: level !== 'restricted' && level !== 'general_release',
-    why_not: level === 'restricted' || level === 'general_release' ? WITHOUT_DOOR : null,
+    why_not: level === 'restricted' || level === 'general_release' ? NOT_YET : null,
   })),
   lowest: null,
 }
@@ -44,6 +44,14 @@ export function useSecurityLevels(): SecurityLevels {
   }, [])
   return levels
 }
+
+/** Whether a level lets documents go to linked AI models. The organisation can shut that door:
+ * the level can then not be chosen. The backend decides again for each question. */
+export const levelLeaves = (levels: SecurityLevels, level: SecurityLevel): boolean =>
+  (level === 'restricted' || level === 'general_release') && levels.levels.some((l) => l.level === level && l.choosable)
+
+/** Whether parts of this document may go to a linked AI model, as far as the window knows. */
+export const mayLeave = (levels: SecurityLevels, d: KnowledgeDoc): boolean => !!d.level && levelLeaves(levels, d.level) && !!d.private?.checked && d.private.stays.length === 0
 
 /**
  * The level a collection shows (F1, F6): the one the backend gives it, which already holds the
@@ -159,7 +167,16 @@ function LowerDialog({ open, onOpenChange, to, documents, where, onConfirm }: { 
       description={`${LEVEL_META[level].label}: ${LEVEL_META[level].words} This applies to ${pluralise(documents, 'document')}. Answers and saved results made earlier keep their level.${leaves ? ' A Sensitive project still sends nothing from these documents.' : ''}`}
       confirmLabel="Lower the level"
       onConfirm={onConfirm}
-    />
+    >
+      {leaves && (
+        <ul className="flex list-disc flex-col gap-1.5 pl-4 text-sm leading-5 text-ink-soft">
+          <li>AIOS hides the private details it recognises. The rest of the text is sent. AIOS can miss one.</li>
+          {level === 'general_release' && <li>Names of people, companies and places are sent as they are written.</li>}
+          <li>Nothing is sent now. AIOS asks before each question, and Review shows the text.</li>
+          <li>AIOS checks the documents on this computer first. Any with a password, a key or health details stays here until you release it.</li>
+        </ul>
+      )}
+    </ConfirmDialog>
   )
 }
 

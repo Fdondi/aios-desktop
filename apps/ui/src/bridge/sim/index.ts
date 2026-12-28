@@ -460,6 +460,8 @@ function simCollections() {
       ready: docs.filter((d) => d.status === "ready").length,
       auto_use: !state.offCollections.has(name),
       summary: null,
+      stay_here: 0,
+      checking: 0,
       level,
       own_level: level,
       set_by_organisation: false,
@@ -1211,13 +1213,17 @@ export const simBridge: AiosBridge = {
       else state.offCollections.add(name);
       return simCollections();
     },
+    // Finding private details needs the desktop app.
+    privateDetails: async (id) => ({ doc_id: id, total: 0, finds: [] }),
+    correctDetail: async () => fail("private_details_unavailable"),
+    setLinkedDocument: async () => fail("private_details_unavailable"),
     levels: async () => ({
       levels: SIM_LEVELS.map((level) => ({
         level,
         label: level.replace("_", " ").toUpperCase(),
         words: "",
         choosable: simChoosable(level),
-        why_not: simChoosable(level) ? null : "Not in this version of AIOS: it needs the masking for linked AI models.",
+        why_not: simChoosable(level) ? null : "Private details are found in the desktop app only.",
       })),
       lowest: null,
     }),

@@ -9,7 +9,7 @@ export type Classification = 'restricted' | 'internal' | 'public'
 export type ClassificationSource = 'project' | 'import' | 'review'
 /** 'resource': a cloud AI model linked on the Resources page (DeepSeek V4 first). */
 export type ProviderType = 'local' | 'company' | 'resource'
-import type { AnswerKnowledge, Source } from '@aios/bridge-contract'
+import type { AnswerKnowledge, KnowledgePrivate, Source } from '@aios/bridge-contract'
 
 export type { AnswerKnowledge, Source }
 
@@ -275,6 +275,8 @@ export type EventType =
   /* Whole-library spec v1.0 (8 December 2026). Proposed, like the ones above. */
   | 'knowledge_used'
   | 'knowledge_scope_changed'
+  | 'knowledge_held'
+  | 'knowledge_released'
   | 'knowledge_check_started'
   | 'knowledge_check_ended'
   /* Document masking specs v1.0: the names model. Proposed, like the ones above. */
@@ -539,6 +541,8 @@ export interface KnowledgeDoc {
     conversation_deleted: boolean
     covers: number
   }
+  /** Its private details, and whether it may go to a linked AI model (Document masking). */
+  private?: KnowledgePrivate
   /** Security levels (F5, R3): the level that counts, and its own level when it was raised
    * above its collection (null: Same as the collection). */
   level?: 'top_secret' | 'secret' | 'confidential' | 'restricted' | 'general_release'

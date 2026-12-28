@@ -15,6 +15,7 @@ A question becomes an FTS5 query of quoted words only, so no question can break 
 Everything happens on this computer, inside the encrypted chats.db; nothing is logged.
 """
 
+import json
 import math
 import re
 from collections.abc import Iterable, Sequence
@@ -150,6 +151,8 @@ class Scope:
 
     off: frozenset[str] = frozenset()
     only: str | None = None
+    # Only these documents: the ones that may go to a linked model (``library.door``).
+    among: frozenset[str] | None = None
     off_docs: frozenset[str] = frozenset()
     # Collections out only because of their level (R5): not even named in a list or a count.
     unlisted: frozenset[str] = frozenset()
@@ -229,6 +232,9 @@ def _in_scope(stmt, where: Scope):  # type: ignore[no-untyped-def]
         stmt = stmt.where(KnowledgeDoc.collection.not_in(where.off))
     if where.off_docs:
         stmt = stmt.where(KnowledgeDoc.id.not_in(where.off_docs))
+    if where.among is not None:
+        among = text("knowledge_docs.id IN (SELECT value FROM json_each(:among))")
+        stmt = stmt.where(among.bindparams(among=json.dumps(sorted(where.among))))
     return stmt
 
 
@@ -437,6 +443,9 @@ def keyword(
     for i, name in enumerate(sorted(where.off if where.only is None else ())):
         clauses.append(f"d.collection != :off{i}")
         params[f"off{i}"] = name
+    if where.among is not None:
+        clauses.append("d.id IN (SELECT value FROM json_each(:among))")
+        params["among"] = json.dumps(sorted(where.among))
     for i, doc_id in enumerate(sorted(where.off_docs)):
         clauses.append(f"d.id != :offdoc{i}")
         params[f"offdoc{i}"] = doc_id

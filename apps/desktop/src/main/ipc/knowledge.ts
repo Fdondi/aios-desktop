@@ -6,6 +6,7 @@ import {
   Id,
   KnowledgeCollection,
   KnowledgeCollectionInfo,
+  KnowledgeDetails,
   KnowledgeDoc,
   KnowledgePaths,
   LibraryProgress,
@@ -77,6 +78,24 @@ export const knowledgeHandlers: Record<string, Handler> = {
         name: z.string().min(1).max(260).parse(name),
         auto_use: z.boolean().parse(autoUse),
       }),
+    ),
+  // Document masking: each document's private details, and whether it is held back.
+  "knowledge.privateDetails": async (b, id) =>
+    KnowledgeDetails.parse(await b.client.request("GET", `${doc(id)}/private`)),
+  "knowledge.correctDetail": async (b, id, value, hidden) =>
+    KnowledgeDetails.parse(
+      await b.client.request("PUT", `${doc(id)}/private`, {
+        value: z.string().min(1).max(2000).parse(value),
+        hidden: z.boolean().nullable().parse(hidden),
+      }),
+    ),
+  "knowledge.setLinkedDocument": async (b, id, change) =>
+    KnowledgeDoc.parse(
+      await b.client.request(
+        "PUT",
+        `${doc(id)}/linked`,
+        z.object({ released: z.boolean().optional(), kept: z.boolean().optional() }).strict().parse(change),
+      ),
     ),
   // Security levels (v1.0): raising takes effect at once; a lowering is refused by the backend
   // without the confirmation the window sets after it asked (R12).
