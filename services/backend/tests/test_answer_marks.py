@@ -2,6 +2,7 @@
 """Answers from documents keep their mark: in a copy of the project, when a later answer may repeat
 one, in a summary, when a document is removed, and when a question is asked again."""
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -89,6 +90,64 @@ def test_a_copy_of_the_project_keeps_the_marks_and_the_sources(
     set_doc(app_client, doc, "top_secret")
     answer = app_client.get(f"/conversations/{copy}/messages").json()[1]
     assert answer["knowledge"]["level"] == "top_secret"
+
+
+@pytest.mark.parametrize("to", ELSEWHERE)
+def test_an_answer_that_may_repeat_a_marked_one_stays_with_it(
+    app_client: TestClient,
+    conv: str,
+    doc: str,
+    model: FakeAnswers,
+    db: Database,
+    to: str,
+) -> None:
+    again = say(app_client, conv, "Say that again, shorter", model, "zzrepeat")
+    assert again["knowledge"]["level"] == "confidential" and not again["knowledge"]["used"]
+    third = say(app_client, conv, "And once more", model, "zzthird")
+    move(db, conv, to)
+    history = history_for(db, model, conv)
+    assert "zzrepeat" not in history and "zzthird" not in history
+    # The person may add it where its level allows, until its document is raised.
+    adding = f"/conversations/{conv}/messages/{third['id']}/added"
+    added = app_client.put(adding, json={"added": True})
+    assert added.status_code == (200 if to == "company" else 409)
+    if to == "company":
+        assert "zzthird" in history_for(db, model, conv)
+        set_doc(app_client, doc, "top_secret")
+        assert "zzthird" not in history_for(db, model, conv)
+
+
+def test_an_answer_with_nothing_marked_before_it_has_no_mark(
+    app_client: TestClient,
+    model: FakeAnswers,
+    doc: str,
+) -> None:
+    conv = conversation(app_client)
+    say(app_client, conv, "Hello", model, "Hi.")
+    assert say(app_client, conv, "And again", model, "Hi.")["knowledge"] is None
+
+
+def test_an_answer_cut_off_has_its_mark_already(
+    app_client: TestClient,
+    conv: str,
+    db: Database,
+    model: FakeAnswers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    during: list[str | None] = []
+    write = FakeAnswers.answer
+
+    def answer(
+        self: FakeAnswers, provider: str, model_id: str, messages: list[dict[str, str]]
+    ) -> Iterator[str]:
+        with db.session() as s:
+            rows = select(Message).where(Message.conversation_id == conv).order_by(Message.position)
+            during.append(s.scalars(rows).all()[-1].knowledge)
+        yield from write(self, provider, model_id, messages)
+
+    monkeypatch.setattr(FakeAnswers, "answer", answer)
+    say(app_client, conv, "Say that again", model, "zzrepeat")
+    assert during and json.loads(during[0] or "{}")["level"] == "confidential"
 
 
 def test_asked_again_and_refused_the_old_answer_comes_back_with_its_mark(
@@ -185,3 +244,19 @@ def test_marks_lost_before_this_version_are_put_back(
         assert [m["knowledge"]["level"] for m in answers] == [expected]
     if not original_deleted:
         assert answers[0]["sources"]
+
+
+def test_answers_that_may_repeat_a_marked_one_get_the_mark_on_update(
+    app_client: TestClient, conv: str, doc: str, db: Database, model: FakeAnswers
+) -> None:
+    again = say(app_client, conv, "Say that again", model, "zzrepeat")
+    with db.session() as s:  # as the version before left it
+        s.get_one(Message, again["id"]).knowledge = None
+        s.commit()
+    migrate.downgrade(db, "0035")
+    migrate.upgrade(db)
+    answer = app_client.get(f"/conversations/{conv}/messages").json()[-1]
+    assert answer["knowledge"]["level"] == "confidential"
+    assert answer["knowledge"]["seen_docs"] == [doc]
+    move(db, conv, "company")
+    assert "zz" not in history_for(db, model, conv)

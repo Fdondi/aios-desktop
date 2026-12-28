@@ -1828,6 +1828,8 @@ def _new_exchange(
         repo.set_message_files(session, user.id, fstep.rows)
         _files_used(session, conv, fstep)
         _mark_files(assistant, fstep)
+    if plan is None or plan.written is None:  # code that writes a list reads no earlier answer
+        documents.mark_repeats(session, assistant, history, conv.current_provider)
     if not history and conv.title == NEW_TITLE:
         # At once, by rules: the topic of the first message without "hi" or "my name is"; the
         # local model may give a better one after the answer (_title_later).
@@ -2322,6 +2324,8 @@ def _again_context(
         if plan is not None:
             documents.save(session, last, conv.project_id, conv.id, plan)
         _mark_files(last, fstep)
+        if plan is None or plan.written is None:
+            documents.mark_repeats(session, last, earlier, conv.current_provider)
         documents.keep_old_mark(last, old_mark)
     notes = "\n\n".join(n for n in (results, note) if n) or None
     added = "\n\n".join(part for part in (rules, notes) if part)
@@ -2817,6 +2821,7 @@ def continue_locally(
         **_message_common(conv, info),
     )
     repo.add(session, assistant)
+    documents.mark_repeats(session, assistant, history, "local")
     repo.record_event(
         session,
         "continuation",

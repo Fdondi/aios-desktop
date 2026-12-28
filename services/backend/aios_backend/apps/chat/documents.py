@@ -180,6 +180,23 @@ def _any_mark(message: Message) -> bool:
     return any(_meta(message).get(k) for k in ("used", "from_files", "from_answers"))
 
 
+def mark_repeats(session: Session, message: Message, before: list[Message], provider: str) -> None:
+    """An answer written while the model can read answers from documents or files may repeat them
+    ("say that again, shorter"), so it is marked like them. Called before its first word, so one
+    that is cut off is marked too. ``before``: the messages before it."""
+    seen = [
+        m
+        for m in before
+        if m.role == "assistant" and _any_mark(m) and not stays_behind(session, m, provider)
+    ]
+    if not seen:
+        return
+    direct = [message] if answer_level(session, message) is not None else []
+    mark = {**_repeat_mark(session, [*seen, *direct]), "from_answers": len(seen)}
+    meta = {**(_meta(message) or {"kind": "none", "used": False}), **mark}
+    message.knowledge = json.dumps(meta, separators=(",", ":"))
+
+
 def mark_of_old_text(session: Session, message: Message) -> dict[str, Any] | None:
     """The mark an answer needs if its present text comes back after it was asked again."""
     return _repeat_mark(session, [message]) if _any_mark(message) else None

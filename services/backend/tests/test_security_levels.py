@@ -501,7 +501,7 @@ def test_t7_send_this_answer_too_only_when_the_level_allows(
 ) -> None:
     conv = conversation(app_client, "public")
     answers = {}
-    for lv in ("secret", "restricted", "general_release"):
+    for lv in ("general_release", "restricted", "secret"):  # a later one may repeat the earlier
         answers[lv] = app_client.post(
             f"/conversations/{conv}/messages",
             json={"text": f"What does plan {lv} say?", "knowledge_ids": [library[lv][1]]},
@@ -846,7 +846,8 @@ def test_t12_a_copy_from_confidential_material_asks_first(
     set_collection(app_client, "Board", "secret")
     assert app_client.get(f"/messages/{answer['id']}/save-target").json()["asks_first"] is True
     model.text = "Hello."
-    plain = app_client.post(f"/conversations/{conv}/messages", json={"text": "Hi"}).json()
+    other = conversation(app_client, "public")
+    plain = app_client.post(f"/conversations/{other}/messages", json={"text": "Hi"}).json()
     target = app_client.get(f"/messages/{plain['assistant']['id']}/save-target").json()
     assert target["level"] is None and target["asks_first"] is False
 
