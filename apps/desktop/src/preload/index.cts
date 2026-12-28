@@ -76,12 +76,11 @@ const bridge: AiosBridge = {
     setProvider: (id, to, confirmed, resourceId, modelId) =>
       invoke("conversations.setProvider", id, to, confirmed, resourceId, modelId),
     messages: (id) => invoke("conversations.messages", id),
-    send: (id, text, knowledgeIds, allowed, sendOnce, mode, searchId, attachmentIds) =>
-      invoke("conversations.send", id, text, knowledgeIds, allowed, sendOnce, mode, searchId, attachmentIds),
+    send: (id, ...rest) => invoke("conversations.send", id, ...rest),
     searchSuggest: (id, input) => invoke("conversations.searchSuggest", id, input),
     searchRun: (id, searchId, words) => invoke("conversations.searchRun", id, searchId, words),
-    regenerate: (id, allowed, knowledgeIds, sendOnce, mode, searchId) =>
-      invoke("conversations.regenerate", id, allowed, knowledgeIds, sendOnce, mode, searchId),
+    regenerate: (id, allowed, knowledgeIds, sendOnce, mode, searchId, preparedId) =>
+      invoke("conversations.regenerate", id, allowed, knowledgeIds, sendOnce, mode, searchId, preparedId),
     startCheck: (id, messageId) => invoke("conversations.startCheck", id, messageId),
     checks: (id) => invoke("conversations.checks", id),
     stopCheck: (id, checkId) => invoke("conversations.stopCheck", id, checkId),

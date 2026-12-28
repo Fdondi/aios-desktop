@@ -89,6 +89,8 @@ export interface Message {
   /** Sent to a cloud AI model: private details hidden from it, and those sent as they are. */
   hidden?: number | null
   sent_as_is?: number | null
+  /** Parts of documents that went with it to a linked AI model. */
+  parts_sent?: number | null
   /** An answer that used the web (F7): the service, the words searched and the pages the AI read. */
   web?: { service: string; searches: number; words: string[]; sources: Array<{ title: string; url: string }>; pages_kept?: boolean } | null
   created_at: string
@@ -277,6 +279,7 @@ export type EventType =
   | 'knowledge_scope_changed'
   | 'knowledge_held'
   | 'knowledge_released'
+  | 'knowledge_sent'
   | 'knowledge_check_started'
   | 'knowledge_check_ended'
   /* Document masking specs v1.0: the names model. Proposed, like the ones above. */

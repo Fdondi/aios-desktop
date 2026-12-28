@@ -149,6 +149,7 @@ def send(
         collection=body.collection,
         search_id=body.search_id,
         attachment_ids=body.attachment_ids,
+        prepared_id=body.prepared_id,
     )
 
 
@@ -215,6 +216,7 @@ def send_stream(
         mode=body.knowledge_mode,
         collection=body.collection,
         attachment_ids=body.attachment_ids,
+        prepared_id=body.prepared_id,
     )
     return StreamingResponse(frames, media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -243,6 +245,7 @@ def regenerate(
         mode=body.knowledge_mode if body else None,
         collection=body.collection if body else None,
         search_id=body.search_id if body else None,
+        prepared_id=body.prepared_id if body else None,
     )
 
 
@@ -273,6 +276,7 @@ def regenerate_stream(
         mode=body.knowledge_mode if body else None,
         collection=body.collection if body else None,
         search_id=body.search_id if body else None,
+        prepared_id=body.prepared_id if body else None,
     )
     return StreamingResponse(frames, media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -330,9 +334,9 @@ def continue_locally(
     summary="What a send, Ask again or move would send to a cloud model, with what is hidden",
 )
 def masking_preview(
-    conversation_id: str, body: MaskPreviewIn, session: DbSession
+    conversation_id: str, body: MaskPreviewIn, session: DbSession, answers: Answers
 ) -> MaskPreviewOut:
-    return service.masking_preview(session, conversation_id, body)
+    return service.masking_preview(session, answers, conversation_id, body)
 
 
 @router.put(

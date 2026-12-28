@@ -1011,6 +1011,12 @@ export const AnswerKnowledge = z
     doc_ids: z.array(z.string()).optional(),
     reason: z.enum(["nothing_found", "still_indexing", "no_documents", "left_out"]).optional(),
     local_only: z.boolean().optional(),
+    /** Written by a linked AI model, from parts the person allowed. */
+    linked: z.boolean().optional(),
+    /** AIOS answered it itself while the conversation uses a linked AI model. Nothing was sent. */
+    here: z.boolean().optional(),
+    /** Documents that matched and stayed on this computer (F13). */
+    left_out: z.number().int().optional(),
     choices: z.array(z.string()).optional(),
     /** "Budget plan.xlsx · Finance": one per choice, to tell them apart. */
     choice_labels: z.array(z.string()).optional(),
@@ -1087,6 +1093,7 @@ export const Message = z.object({
    * chose to send as they are. Null when it was not sent there. */
   hidden: z.number().int().nullable().optional(),
   sent_as_is: z.number().int().nullable().optional(),
+  parts_sent: z.number().int().nullable().optional(),
   /** An answer that used the web (F7): the service, the words searched after the person's check,
    * and the pages AIOS gave the AI. */
   web: z
@@ -1437,17 +1444,50 @@ export const MaskPreviewInput = z.object({
   send_once: z.array(z.string().max(2000)).max(200).optional(),
   resource_id: z.string().max(64).optional(),
   model_id: z.string().max(100).optional(),
+  /** The documents of the question, as they will be sent with it. */
+  knowledge_ids: KnowledgeIds,
+  knowledge_mode: KnowledgeMode.optional(),
+  /** The files of the conversation it is sent with (Ask again uses the same ones). */
+  attachment_ids: AttachmentIds,
 });
 export type MaskPreviewInput = z.infer<typeof MaskPreviewInput>;
 
+/** A part of a document as the linked model gets it, under a plain label ("Document 1, page 4").
+ * ``name``: the document's own name, shown on this computer only. */
+export const MaskPart = z.object({
+  label: z.string(),
+  doc_id: z.string().nullable().optional(),
+  name: z.string().nullable().optional(),
+  segments: z.array(MaskSegment),
+});
+export type MaskPart = z.infer<typeof MaskPart>;
+
+/** A document that may not leave, and the gate that is closed (F14). */
+export const MaskBlocked = z.object({
+  doc_id: z.string(),
+  name: z.string(),
+  reason: z.enum(["locked", "restricted", "level", "password", "health", "kept", "unchecked", "removed"]),
+});
+export type MaskBlocked = z.infer<typeof MaskBlocked>;
+
 export const MaskPreview = z.object({
   applies: z.boolean(),
+  /** AIOS answers it itself on this computer: nothing is sent, so nothing is asked. */
+  here: z.boolean().optional(),
   messages: z.array(MaskMessage),
   details: z.array(MaskDetail),
   hidden: z.number().int(),
   sent: z.number().int(),
   counts: z.record(z.string(), z.number().int()),
   password: z.boolean(),
+  /** Documents parts of which would be sent, with how many details are hidden in each (F9). */
+  documents: z.array(z.object({ doc_id: z.string(), name: z.string(), hidden: z.number().int() })).optional(),
+  parts: z.array(MaskPart).optional(),
+  /** This request, kept for ten minutes: a send that names it sends exactly these parts. */
+  prepared_id: z.string().nullable().optional(),
+  part_tokens: z.number().int().optional(),
+  left_out: z.number().int().optional(),
+  blocked: z.array(MaskBlocked).optional(),
 });
 export type MaskPreview = z.infer<typeof MaskPreview>;
 
@@ -1458,6 +1498,7 @@ export const MaskRecord = z.object({
   model_id: z.string().nullable(),
   model_name: z.string().nullable(),
   text: z.array(MaskSegment),
+  parts: z.array(MaskPart).optional(),
   placeholders: z.array(z.object({ key: z.string(), value: z.string() })),
   hidden: z.number().int(),
   sent_as_is: z.number().int(),
@@ -1990,6 +2031,8 @@ export interface AiosBridge {
       searchId?: string,
       /** Files in a conversation (B10): the files of this conversation that go with it. */
       attachmentIds?: string[],
+      /** The request the person was shown, with parts of documents (``MaskPreview.prepared_id``). */
+      preparedId?: string,
     ): Promise<Exchange>;
     /** Ask the conversation's model what to search the web for. Nothing is searched yet. */
     searchSuggest(
@@ -2007,6 +2050,7 @@ export interface AiosBridge {
       sendOnce?: string[],
       mode?: KnowledgeMode,
       searchId?: string,
+      preparedId?: string,
     ): Promise<Exchange>;
     /** Check every matching file for a question across many files (F11), in the background. */
     startCheck(id: string, messageId: string): Promise<KnowledgeCheck>;

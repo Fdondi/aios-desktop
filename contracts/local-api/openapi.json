@@ -4976,6 +4976,40 @@
         "title": "ListeningOut",
         "type": "object"
       },
+      "MaskBlocked": {
+        "description": "A document the person chose that may not leave, and the gate that is closed (F14).",
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "locked",
+              "restricted",
+              "level",
+              "password",
+              "health",
+              "kept",
+              "unchecked",
+              "removed"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "name",
+          "reason"
+        ],
+        "title": "MaskBlocked",
+        "type": "object"
+      },
       "MaskChoiceIn": {
         "description": "The person's choice for one value in this conversation: ``send`` (always send it here),\n``hide`` (hide it for the rest of the conversation, \"Hide this\"), or None (AIOS decides).",
         "properties": {
@@ -5064,6 +5098,30 @@
         "title": "MaskDetail",
         "type": "object"
       },
+      "MaskDocument": {
+        "description": "A document parts of which would be sent, with how many details are hidden in it (F9).",
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "name",
+          "hidden"
+        ],
+        "title": "MaskDocument",
+        "type": "object"
+      },
       "MaskMessage": {
         "properties": {
           "role": {
@@ -5089,6 +5147,50 @@
         "title": "MaskMessage",
         "type": "object"
       },
+      "MaskPart": {
+        "description": "A part of a document as the linked model gets it (Document masking F10), under its plain\nlabel. ``name``: the document's own name, shown on this computer only.",
+        "properties": {
+          "doc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Id"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/MaskSegment"
+            },
+            "title": "Segments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label",
+          "segments"
+        ],
+        "title": "MaskPart",
+        "type": "object"
+      },
       "MaskPlaceholder": {
         "properties": {
           "key": {
@@ -5110,6 +5212,65 @@
       "MaskPreviewIn": {
         "description": "What would be sent: ``send`` a new message (``text``), ``regenerate`` the last question,\nor ``move`` the whole conversation to a linked model (``resource_id``, ``model_id``).",
         "properties": {
+          "attachment_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachment Ids"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "maxLength": 260,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "knowledge_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Ids"
+          },
+          "knowledge_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "chosen",
+                  "off"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Mode"
+          },
           "model_id": {
             "anyOf": [
               {
@@ -5174,6 +5335,13 @@
             "title": "Applies",
             "type": "boolean"
           },
+          "blocked": {
+            "items": {
+              "$ref": "#/components/schemas/MaskBlocked"
+            },
+            "title": "Blocked",
+            "type": "array"
+          },
           "counts": {
             "additionalProperties": {
               "type": "integer"
@@ -5188,8 +5356,25 @@
             "title": "Details",
             "type": "array"
           },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/MaskDocument"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "here": {
+            "default": false,
+            "title": "Here",
+            "type": "boolean"
+          },
           "hidden": {
             "title": "Hidden",
+            "type": "integer"
+          },
+          "left_out": {
+            "default": 0,
+            "title": "Left Out",
             "type": "integer"
           },
           "messages": {
@@ -5199,9 +5384,32 @@
             "title": "Messages",
             "type": "array"
           },
+          "part_tokens": {
+            "default": 0,
+            "title": "Part Tokens",
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/MaskPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
           "password": {
             "title": "Password",
             "type": "boolean"
+          },
+          "prepared_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Id"
           },
           "sent": {
             "title": "Sent",
@@ -5252,6 +5460,13 @@
               }
             ],
             "title": "Model Name"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/MaskPart"
+            },
+            "title": "Parts",
+            "type": "array"
           },
           "placeholders": {
             "items": {
@@ -6084,6 +6299,17 @@
               }
             ],
             "title": "Model Id"
+          },
+          "parts_sent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts Sent"
           },
           "previous_versions": {
             "items": {
@@ -7715,6 +7941,18 @@
             ],
             "title": "Knowledge Mode"
           },
+          "prepared_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Id"
+          },
           "search_id": {
             "anyOf": [
               {
@@ -9163,6 +9401,18 @@
               }
             ],
             "title": "Knowledge Mode"
+          },
+          "prepared_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Id"
           },
           "search_id": {
             "anyOf": [

@@ -110,6 +110,10 @@ const MESSAGES: Record<string, string> = {
   resource_model_not_listed: "This API key doesn't give access to the AI model. Check your account with the provider.",
   resource_key_unreadable: "The key store of this computer can't be used right now.",
   masking_failed: "AIOS could not check this message, so it did not send it. Nothing left this computer.",
+  prepare_again:
+    "Something changed since you checked what would be sent, so AIOS picked the parts again. Nothing was sent.",
+  prepare_expired:
+    "Ten minutes passed since you checked what would be sent, so AIOS picked the parts again. Nothing was sent.",
   private_details_unavailable: "Private details are found in the desktop app only.",
   value_not_in_document: "Those words are not in this document. Copy them exactly as they are written.",
   masking_value_locked: "Passwords and keys are always hidden and cannot be sent.",

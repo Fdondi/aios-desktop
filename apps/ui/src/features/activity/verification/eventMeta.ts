@@ -65,6 +65,7 @@ export const EVENT_META: Record<EventType, EventMeta> = {
   knowledge_scope_changed: { label: 'Knowledge scope changed', icon: Database },
   knowledge_held: { label: 'Document held back', icon: Database },
   knowledge_released: { label: 'Document released', icon: Database },
+  knowledge_sent: { label: 'Parts of documents sent', icon: Database },
   knowledge_check_started: { label: 'Knowledge check started', icon: Database },
   knowledge_check_ended: { label: 'Knowledge check ended', icon: Database },
   names_model_download_started: { label: 'Names model download started', icon: Download },
@@ -221,6 +222,8 @@ export function eventContext(e: EvidenceEvent, lookups: ContextLookups): string 
       return p.auto_use ? 'collection used automatically' : 'collection left out of automatic use'
     case 'knowledge_held':
       return str(p.reason) ?? ''
+    case 'knowledge_sent':
+      return `${num(p.documents) ?? 0} documents · ${num(p.files) ?? 0} files · ${num(p.passages) ?? 0} parts · ${num(p.hidden) ?? 0} details hidden`
     case 'knowledge_saved':
       return [str(p.kind), p.update ? 'update' : 'new', `${num(p.answers) ?? 0} answers kept`, `${num(p.documents) ?? 0} documents`, `${num(p.web_pages) ?? 0} web pages`, `summary by ${str(p.summary_by) ?? 'none'}`].filter(Boolean).join(' · ')
     case 'knowledge_saved_edited':

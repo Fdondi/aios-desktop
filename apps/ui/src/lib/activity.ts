@@ -267,6 +267,11 @@ export function describeEvent(e: EvidenceEvent, l: ActivityLookups): ActivityLin
       return { ...base, kind: 'knowledge', what: p.reason === 'kept' ? 'Kept a document on this computer' : `A document stays on this computer: ${heldWords(p.reason)}` }
     case 'knowledge_released':
       return { ...base, kind: 'knowledge', what: 'Released a document for linked AI models' }
+    case 'knowledge_sent': {
+      const n = (v: unknown) => (typeof v === 'number' ? v : 0)
+      const sent = [n(p.documents) ? pluralise(n(p.documents), 'document') : null, n(p.files) ? pluralise(n(p.files), 'file') : null].filter(Boolean).join(' and ')
+      return { ...base, kind: 'knowledge', what: `Sent parts of ${sent} to a linked AI model, with ${pluralise(n(p.hidden), 'private detail')} hidden` }
+    }
     case 'names_model_download_started':
       return { ...base, kind: 'system', what: 'Started the download of the better name finder. It runs on this computer' }
     case 'knowledge_check_started':
