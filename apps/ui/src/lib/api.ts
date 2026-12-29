@@ -417,7 +417,7 @@ export const api = {
       // The question says which private details will be hidden; if that check cannot be made,
       // nothing is asked and nothing is sent.
       const toResource = s().conversations.find((c) => c.id === id)?.current_provider === 'resource'
-      const answer: AllowOnceAnswer | 'failed' = toResource ? await askAllowOnce(id, false, text, review, { ids: knowledgeIds, mode, files: attachmentIds }, askedAgain?.why) : { allowed: false, sendOnce: [] }
+      const answer: AllowOnceAnswer | 'failed' = toResource ? await askAllowOnce(id, false, text, review, { ids: knowledgeIds, mode, files: attachmentIds, searchId: askedAgain?.searchId }, askedAgain?.why) : { allowed: false, sendOnce: [] }
       if (answer === 'failed') return { ok: false, reason: 'masking_failed', detail: 'Nothing was sent.' }
       // "Answer on this computer" (F11): the conversation comes back here, which never asks.
       const here = !!answer.here && (await api.conversations.moveBack(id))
@@ -501,7 +501,7 @@ export const api = {
     /** ``knowledgeIds``: the documents chosen in the composer, asked with again. */
     regenerate: async (id: string, knowledgeIds: string[] = [], mode?: KnowledgeMode, askedAgain?: AskedAgain): Promise<void> => {
       const toResource = s().conversations.find((c) => c.id === id)?.current_provider === 'resource'
-      const answer: AllowOnceAnswer | 'failed' = toResource ? await askAllowOnce(id, true, null, false, { ids: knowledgeIds, mode }, askedAgain?.why) : { allowed: false, sendOnce: [] }
+      const answer: AllowOnceAnswer | 'failed' = toResource ? await askAllowOnce(id, true, null, false, { ids: knowledgeIds, mode, searchId: askedAgain?.searchId }, askedAgain?.why) : { allowed: false, sendOnce: [] }
       if (answer === 'failed') {
         useStore.getState().toast({ kind: 'deny', title: 'Not asked again', description: 'AIOS could not check this message, so it did not send it. Nothing left this computer.' })
         return

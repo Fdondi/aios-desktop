@@ -45,6 +45,8 @@ export interface QuestionDocuments {
   mode?: KnowledgeMode
   /** The files of the conversation that go with it. */
   files?: string[]
+  /** A web search already made for it, when it is asked again. */
+  searchId?: string
 }
 
 export interface AllowOnceQuestion {
@@ -82,6 +84,7 @@ export async function maskPreview(conversationId: string, again: boolean, text: 
       ...(documents.ids.length ? { knowledge_ids: documents.ids } : {}),
       ...(documents.mode ? { knowledge_mode: documents.mode } : {}),
       ...(documents.files?.length ? { attachment_ids: documents.files } : {}),
+      ...(documents.searchId ? { search_id: documents.searchId } : {}),
     })
   } catch (err) {
     return errorCode(err) === 'masking_failed' ? 'failed' : null

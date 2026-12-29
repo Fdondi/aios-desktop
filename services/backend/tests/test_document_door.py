@@ -683,6 +683,30 @@ def test_ac_DM_F8_a_linked_models_summary_is_kept_after_an_answer_from_here(
     assert ("They talked about the lease." in request(answers)) is kept
 
 
+@pytest.mark.parametrize("scope", ["send", "regenerate"])
+def test_with_a_web_search_waiting_the_preview_and_the_send_agree(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, scope: str
+) -> None:
+    """A question about the library is answered here, unless it goes with a web search (C8): the
+    preview must not say nothing leaves when the send would need Allow once."""
+    lease(api, tmp_path)
+    auto = {"knowledge_mode": "auto"}
+    if scope == "regenerate":
+        done = api.post(f"/conversations/{conv}/messages", json={"text": LIBRARY[0], **auto})
+        assert done.status_code == 200
+    search_id = searching.ROUNDS.start(conv, LIBRARY[0]).id
+    text = LIBRARY[0] if scope == "send" else ""
+    assert show(api, conv, text, scope=scope, **auto)["here"] is True
+    assert show(api, conv, text, scope=scope, search_id=search_id, **auto)["here"] is False
+    path = "messages" if scope == "send" else "regenerate"
+    body = {"search_id": search_id, "allowed": False, **auto}
+    if scope == "send":
+        body["text"] = text
+    refused = api.post(f"/conversations/{conv}/{path}", json=body)
+    assert (refused.status_code, refused.json()["error"]) == (400, "allow_once_required")
+    assert answers.calls == []
+
+
 def test_ac_DM_F8_asked_again_it_is_answered_here_again(
     api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers
 ) -> None:

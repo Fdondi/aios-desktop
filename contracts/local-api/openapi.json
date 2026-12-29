@@ -5325,6 +5325,18 @@
             "title": "Scope",
             "type": "string"
           },
+          "search_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Id"
+          },
           "send_once": {
             "items": {
               "type": "string"

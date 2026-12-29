@@ -180,7 +180,7 @@ describe('documents in Allow once', () => {
 
   it('asked again after a web search, it goes with the same pages and does not search twice (Section 06)', async () => {
     useStore.setState({ conversations: [{ ...CONVERSATION, web_search: true }] })
-    preview(PREVIEW)
+    const asked = preview(PREVIEW)
     const round = { search_id: 's1', service: 'staan', language: null, words: ['notice period'], as_typed: false, flagged: [], searches_so_far: 0, done: false }
     const suggest = vi.spyOn(bridge().conversations, 'searchSuggest').mockResolvedValueOnce(round).mockResolvedValue({ ...round, words: [], done: true })
     const run = vi.spyOn(bridge().conversations, 'searchRun').mockResolvedValue({ search_id: 's1', results: [{ words: 'notice period', status: 'ok', pages: 1 }], searches_so_far: 1, failed: null })
@@ -196,6 +196,7 @@ describe('documents in Allow once', () => {
     expect(suggest).toHaveBeenCalledTimes(2) // the round, then "nothing more to search for"
     expect(run).toHaveBeenCalledTimes(1)
     expect(sent.mock.calls.map((c) => c[6])).toEqual(['s1', 's1'])
+    expect(asked.mock.calls.map((c) => c[1].search_id)).toEqual([undefined, 's1']) // the second preview knows it too
   })
 
   it.each(['send', 'regenerate'] as const)('%s: a question about the library is answered here, and nothing is asked (F8)', async (call) => {

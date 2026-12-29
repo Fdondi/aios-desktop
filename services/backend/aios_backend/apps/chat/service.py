@@ -3220,7 +3220,7 @@ def masking_preview(
             before = repo.message_files(session, [asked.id]).get(asked.id, [])
             file_ids = [r.file_id for r in before if r.file_id]
         mode, collection = body.knowledge_mode, body.collection
-        asked_with = bool(body.knowledge_ids or file_ids)
+        asked_with = bool(body.knowledge_ids or file_ids or body.search_id)
         if question and _own_answer(
             session, conv, info, question, history, mode, collection, asked_with
         ):

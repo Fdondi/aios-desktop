@@ -424,6 +424,8 @@ class MaskPreviewIn(BaseModel):
     collection: str | None = Field(default=None, min_length=1, max_length=260)
     # The files of the conversation it is sent with (send; Ask again uses the same ones).
     attachment_ids: list[str] | None = Field(default=None, max_length=10)
+    # A web search already made for it, when it is shown again: its pages go with it.
+    search_id: str | None = Field(default=None, max_length=64)
 
 
 class MaskPreviewOut(BaseModel):

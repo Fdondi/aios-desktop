@@ -1452,6 +1452,8 @@ export const MaskPreviewInput = z.object({
   knowledge_mode: KnowledgeMode.optional(),
   /** The files of the conversation it is sent with (Ask again uses the same ones). */
   attachment_ids: AttachmentIds,
+  /** A web search already made for it, when it is shown again: its pages go with it. */
+  search_id: z.string().max(64).optional(),
 });
 export type MaskPreviewInput = z.infer<typeof MaskPreviewInput>;
 
