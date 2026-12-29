@@ -926,3 +926,41 @@ def test_a_release_ends_when_the_document_is_raised(
         switch(api, "Contracts", "restricted")
     seen = show(api, conv, asked, knowledge_ids=[doc_id])
     assert [b["reason"] for b in seen["blocked"]] == ["password"]
+
+
+@pytest.mark.parametrize("one", [True, False])
+def test_the_release_of_a_saved_result_ends_when_its_source_is_raised(
+    api: TestClient, conv: str, tmp_path: Path, answers: FakeAnswers, one: bool
+) -> None:
+    doc_id = lease(api, tmp_path)
+    here = _conversation(api)
+    answers.text = HANDOVER
+    asked = {"text": AUTO, "knowledge_mode": "auto"}
+    answer = api.post(f"/conversations/{here}/messages", json=asked).json()["assistant"]
+    body = {
+        "conversation_id": here,
+        "message_id": answer["id"],
+        "title": "Handover",
+        "keep": [answer["id"]],
+        "sources": [f"doc:{doc_id}"],
+    }
+    made = api.post("/knowledge/saved", json=body).json()
+    assert [s["doc_id"] for s in made["sources"]] == [doc_id]
+    saved = made["doc_id"]
+    listed = {d["id"]: d for d in api.get("/knowledge").json()}
+    switch(api, listed[saved]["collection"], "restricted")
+    released = api.put(f"/knowledge/{saved}/linked", json={"released": True}).json()
+    assert released["private"]["released"] and released["private"]["stays"] == []
+
+    if one:
+        raised = api.put(
+            f"/knowledge/documents/{doc_id}/level", json={"level": "secret", "confirmed": False}
+        )
+        assert raised.status_code == 200
+    else:
+        switch(api, "Contracts", "secret")
+    level = f"/knowledge/documents/{saved}/level"
+    lowered = api.put(level, json={"level": "restricted", "confirmed": True}).json()
+    assert lowered["level"] == "restricted" and not lowered["private"]["released"]
+    seen = show(api, conv, "Is the server ready?", knowledge_ids=[saved])
+    assert [b["reason"] for b in seen["blocked"]] == ["password"]

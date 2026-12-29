@@ -468,8 +468,10 @@ def _changed(session: Session, scope: str, before: str, after: str, documents: i
 
 
 def _follow_up(session: Session, docs: list[KnowledgeDoc]) -> None:
-    """Saved results made from these documents follow them up, never down (B10, R10)."""
+    """Documents were raised: saved results made from them follow them up, never down (B10, R10),
+    and the releases of all of them end."""
     now = levels.of_docs(session, [d.id for d in docs])
+    all_raised = list(docs)
     for _ in range(3):  # a saved result can itself be the source of another one
         raised: list[KnowledgeDoc] = []
         for saved in repo.saved_made_from(session, list(now)):
@@ -484,7 +486,9 @@ def _follow_up(session: Session, docs: list[KnowledgeDoc]) -> None:
         if not raised:
             break
         session.flush()
+        all_raised += raised
         now = levels.of_docs(session, [d.id for d in raised])
+    _unrelease(session, all_raised)
 
 
 def _unrelease(session: Session, docs: list[KnowledgeDoc]) -> None:
@@ -524,7 +528,6 @@ def set_collection_level(
         doc.level, doc.level_by = None, None
     if levels.rank(after) > levels.rank(before):
         _follow_up(session, docs)
-        _unrelease(session, docs)
     if levels.TOP_SECRET in (before, after, *was.values()):
         repo.drop_collection_summary(session, name)  # B15: written again without TOP SECRET
     _changed(session, "collection", before, after, len(docs))
@@ -554,7 +557,6 @@ def set_doc_level(
     session.flush()
     if levels.rank(after) > levels.rank(before):
         _follow_up(session, [doc])
-        _unrelease(session, [doc])
     if levels.TOP_SECRET in (before, after):
         repo.drop_collection_summary(session, doc.collection)  # C4, B15
     _changed(session, "document", before, after, 1)
