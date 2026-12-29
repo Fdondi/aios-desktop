@@ -108,6 +108,11 @@ kept both kinds of text on this computer until D1.
 - B12: the send builds the request again and compares it with what was shown, rather than sending
   the kept result: web pages are fetched after Allow once, so part of the request does not exist
   then.
+- Files in a conversation C16: on this computer files give way to web results; for a linked model
+  the web results give way. They arrive after Allow once, and files picked again for less room
+  would no longer be what was shown: the send would be refused, or allowed twice. Web results get
+  what is left by the allowed text, the question and the newest messages (up to a quarter of the
+  model's room, as when a conversation is summarised). The last pages of each search go first.
 - B13: the parts as sent are kept in their own table, `masking_parts`, not in `masking_records`, so
   removing a document or a message removes its parts in the same step (R15).
 - F11: Answer on this computer moves the whole conversation here, not one question: the next

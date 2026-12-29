@@ -2137,7 +2137,7 @@ def send(
     prepared = _prepared(conv, prepared_id, clean, send_once)
     found = searching.ROUNDS.get(search_id, conv.id) if search_id else None
     results, given = (
-        searching.note(found.found, _search_room(conv, info, found.rounds))
+        searching.note(found.found, _search_room(conv, info, found.rounds, prepared))
         if found is not None
         else (None, {})
     )
@@ -2242,12 +2242,23 @@ def _search_ready(session: Session, conv: Conversation) -> str:
     return service
 
 
-def _search_room(conv: Conversation, info: ModelInfo, rounds: int) -> int:
-    """How many characters of web text this question may take (B3)."""
-    tokens = searching.room_tokens(
-        conv.current_provider == "local", context_budget(info.context_length), rounds
-    )
-    return tokens * searching.CHARS_PER_TOKEN
+def _search_room(
+    conv: Conversation,
+    info: ModelInfo,
+    rounds: int,
+    prepared: linked_documents.Prepared | None = None,
+) -> int:
+    """How many characters of web text this question may take (B3). The text the person allowed
+    (``prepared``) goes as they saw it, so for a linked model the web results give way to it,
+    and to the newest messages of the conversation."""
+    budget = context_budget(info.context_length)
+    tokens = searching.room_tokens(conv.current_provider == "local", budget, rounds)
+    room = tokens * searching.CHARS_PER_TOKEN
+    if prepared is None:
+        return room
+    # Counted as ``safe_estimate`` does, or the messages it leaves room for would not fit.
+    left = int(budget * 3.5 / ESTIMATE_MARGIN) - prepared.size - len(searching.NOTE)
+    return max(0, min(room, left))
 
 
 def _language(session: Session, service: str) -> str:
@@ -2601,6 +2612,7 @@ def _results_again(
     info: ModelInfo,
     last: Message,
     search_id: str | None = None,
+    prepared: linked_documents.Prepared | None = None,
 ) -> str | None:
     """The web pages for the answer being asked again. ``search_id``: a new search the window ran
     for the question, because the earlier pages were gone; the new answer reads and keeps those.
@@ -2615,7 +2627,7 @@ def _results_again(
             raise AppError("search_not_found", 404)
         for row in rows:
             row.message_id = None  # still counted in the month's searches
-        results, given = searching.note(new.found, _search_room(conv, info, new.rounds))
+        results, given = searching.note(new.found, _search_room(conv, info, new.rounds, prepared))
         kept = []
         for row in repo.web_searches(session, [f.row_id for f in new.found]):
             row.message_id = last.id
@@ -2632,7 +2644,7 @@ def _results_again(
             row.message_id = None  # still counted in the month's searches
         session.flush()
         return None
-    return searching.note(found, _search_room(conv, info, len(found)))[0]
+    return searching.note(found, _search_room(conv, info, len(found), prepared))[0]
 
 
 def _searched(session: Session, last: Message, results: str | None) -> tuple[str, ...]:
@@ -2696,7 +2708,7 @@ def regenerate(
             return Exchange(user=None, assistant=kept)
         where = "local" if own is not None else conv.current_provider
         generation = generation or _begin(generations, conv, last.id, where)  # as in ``send``
-        results = _results_again(session, conv, info, last, search_id)
+        results = _results_again(session, conv, info, last, search_id, prepared)
         pick = prepared.pick if prepared is not None else None
         made = _again_context(
             session,
@@ -3001,7 +3013,7 @@ def stream_regenerate(
                 return _stopped_stream({"user": None, "assistant_id": last.id}, kept)
             where = "local" if own is not None else conv.current_provider
             generation = generation or _begin(generations, conv, last.id, where)  # as in ``send``
-            results = _results_again(session, conv, info, last, search_id)
+            results = _results_again(session, conv, info, last, search_id, prepared)
             pick = prepared.pick if prepared is not None else None
             made = _again_context(
                 session,
@@ -3294,6 +3306,11 @@ def _prepare(
         [("user", masked.parts[-1])],
         list(zip(masking.pages, parts, strict=True)),
     )
+    # Web results come later and leave room for these: the skills, and as much of the conversation
+    # as a summary keeps word for word (``_summary_due``).
+    skills = len(_skills_note(session) or "")
+    earlier = sum(len(m["content"]) for m in masked.messages[:-1])
+    newest = context_budget(info.context_length) // 4 * searching.CHARS_PER_TOKEN
     out.left_out, out.blocked = pick.left_out, masking_service.blocked_out(pick)
     out.part_tokens = sum(estimate_tokens(p.text) for p in parts)
     out.prepared_id = linked_documents.PREPARED.keep(
@@ -3303,6 +3320,7 @@ def _prepare(
             question=question,
             pick=pick,
             shown=masking_service.shown(masked, masking.pages),
+            size=len(masked.messages[-1]["content"]) + skills + min(earlier - skills, newest),
             new=masked.new,
             send_once=tuple(send_once),
             health=tuple(health),

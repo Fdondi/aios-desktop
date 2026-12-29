@@ -15,11 +15,15 @@ from tests.test_document_finds import names
 from tests.test_prompt_masking import _conversation, _on_claude, keystore, resources
 from tests.test_web_search import _link
 
+from aios_backend import linked_config
 from aios_backend.apps.attachments import service as attachments
-from aios_backend.apps.chat import files
+from aios_backend.apps.chat import files, searching
+from aios_backend.apps.chat import service as chat_service
+from aios_backend.apps.chat.answers import ModelInfo
 from aios_backend.library import door
 from aios_backend.privacy import documents, rules
-from db.models import ChatFile, Conversation, MaskingPart, Project
+from aios_backend.websearch.client import Page
+from db.models import ChatFile, Conversation, MaskingPart, Project, WebSearch
 from db.session import Database
 
 __all__ = ["keystore", "names", "resources"]  # fixtures
@@ -262,3 +266,51 @@ def test_ac_DM_T19_web_pages_keep_public_names_and_hide_what_the_conversation_hi
     content = answers.calls[-1]["messages"][-1]["content"]
     assert "Marco Rossi wrote the law. [PERSON_1] is quoted." in content
     assert "She has 60 days." in content and "Sara" not in request(answers)
+
+
+def test_web_results_get_the_room_the_allowed_documents_and_files_leave(
+    api: TestClient,
+    conv: str,
+    db: Database,
+    tmp_path: Path,
+    answers: FakeAnswers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Files and web results at their most, on the smallest model that can be linked: the request
+    stays within its room with the conversation before it, and what the person allowed goes as
+    they saw it, the first time and when asked again."""
+    context = min(m.context_length for spec in linked_config.SPECS.values() for m in spec.models)
+    info = ModelInfo("m", context, "m")
+    monkeypatch.setattr(answers, "model", lambda *_: info)
+    monkeypatch.setattr(chat_service, "_ready_model", lambda *_: info)
+    assert send(api, conv, "Earlier words. " * 1500).status_code == 200
+    clause = "The notice for lot {0} is given by post within {0} days. "
+    doc_id = lease(api, tmp_path, "\n\n".join(clause.format(i) * 12 for i in range(60)))
+    long = "\n\n".join(clause.format(i) * 12 for i in range(300))
+    both = {"knowledge_ids": [doc_id], "attachment_ids": [file_of(api, conv, db, tmp_path, long)]}
+    search = searching.ROUNDS.start(conv, "notice")
+    search.rounds = 5
+    with db.session() as s:
+        for n in range(5):
+            row = {"service": "brave", "conversation_id": conv, "words": "x", "pages": "[]"}
+            s.add(WebSearch(id=f"w{n}", **row))
+            pages = [Page("T", f"https://e{n}-{i}.example", "Web page. " * 150) for i in range(20)]
+            search.found.append(searching.Found("x", pages, f"w{n}"))
+        s.commit()
+
+    ask = "What is the notice?"
+    seen = show(api, conv, ask, **both)
+    more = {"prepared_id": seen["prepared_id"], "search_id": search.id}
+    first = send(api, conv, ask, **both, **more)
+    assert first.status_code == 200, first.text
+    again = show(api, conv, "", scope="regenerate", knowledge_ids=[doc_id])
+    body = {"allowed": True, "knowledge_ids": [doc_id], "prepared_id": again["prepared_id"]}
+    asked_again = api.post(f"/conversations/{conv}/regenerate", json=body)
+    assert asked_again.status_code == 200, asked_again.text
+    for call, shown in ((answers.calls[-2], seen), (answers.calls[-1], again)):
+        content = call["messages"][-1]["content"]
+        whole = sum(chat_service.estimate_tokens(m["content"]) for m in call["messages"])
+        assert whole <= chat_service.context_budget(context)
+        assert "Earlier words." in call["messages"][0]["content"]
+        assert all(as_sent(part["segments"]) in content for part in shown["parts"])
+        assert "https://e0-0.example" in content  # and the web results still have some room

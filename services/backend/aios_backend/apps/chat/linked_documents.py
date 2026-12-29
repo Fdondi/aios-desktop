@@ -312,6 +312,7 @@ class Prepared:
     question: str
     pick: Pick
     shown: tuple[str, ...]  # the question and the parts, exactly as they were shown
+    size: int  # characters web results leave room for: their message, skills, newest messages
     new: dict[str, str]  # the placeholders it gave for the first time
     send_once: tuple[str, ...]
     health: tuple[str, ...] = ()
