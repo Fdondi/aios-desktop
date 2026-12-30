@@ -313,4 +313,4 @@ def test_web_results_get_the_room_the_allowed_documents_and_files_leave(
         assert whole <= chat_service.context_budget(context)
         assert "Earlier words." in call["messages"][0]["content"]
         assert all(as_sent(part["segments"]) in content for part in shown["parts"])
-        assert "https://e0-0.example" in content  # and the web results still have some room
+        assert "Web page. " in content  # and the web results still have some room
